@@ -17,15 +17,24 @@ function init() {
 
     document.getElementById('writeProjectTitle').textContent = title;
 
-    const raw = JSON.parse(localStorage.getItem('writingData') || '{}');
-    if (raw.projectId === activeProjectId && Array.isArray(raw.chapters)) {
-        writingData = raw;
+    // This project's chapters on this device: the open copy, or the copy set
+    // aside when another project was opened (chapter-store.js). Saving never
+    // writes over another project's chapters: they are set aside first.
+    const here = window.DPChapterStore.readFor(activeProjectId);
+    let promote = false;
+    if (here) {
+        writingData = { ...here, projectId: activeProjectId };
+        let raw = null;
+        try { raw = JSON.parse(localStorage.getItem('writingData') || 'null'); } catch (e) { raw = null; }
+        promote = !(raw && raw.projectId === activeProjectId);
     } else {
-        // Do NOT call saveMeta() here — writing the empty state would destroy any
-        // existing chapter data stored under a different projectId in localStorage.
-        // Let dpAuthChanged pull the correct chapters from Firestore instead.
+        // Nothing on this device for this project yet. Signed-in writers'
+        // chapters arrive from the cloud (dpAuthChanged).
         writingData = { projectId: activeProjectId, chapters: [] };
     }
+    if (promote) saveMeta();
+
+    takeSprintInbox();
 
     recountChapters();
     reconcileSyncLedger();
@@ -46,19 +55,145 @@ function init() {
     }
 }
 
-function saveMeta() {
-    const json = JSON.stringify(writingData);
+// ── Word Runner sprints waiting for this project ──────────────────────────────
+// When a sprint is added while this device holds a different project's
+// chapters, Word Runner leaves those alone and queues the sprint here
+// (wordrunner.js). Each queued sprint is added as a new chapter at the end of
+// its own project. An entry is only cleared once its chapter is safely in
+// this project's chapters, so a sprint can't be dropped on the way.
+function takeSprintInbox() {
+    let inbox;
+    try { inbox = JSON.parse(localStorage.getItem('dpSprintInbox') || '[]'); } catch (e) { return; }
+    if (!Array.isArray(inbox) || !inbox.length) return;
+    const have = new Set(writingData.chapters.map(c => c.id));
+    let added = false;
+    inbox.forEach(item => {
+        if (!item || item.mode === 'append') return;        // handled by applySprintAppends
+        if (item.projectId !== activeProjectId || !item.chapter || !item.chapter.id) return;
+        if (have.has(item.chapter.id)) return;
+        writingData.chapters.push({ ...item.chapter, order: writingData.chapters.length });
+        have.add(item.chapter.id);
+        added = true;
+    });
+    const saved = added ? saveMeta() : true;
+    const keep = inbox.filter(item => !(item && item.mode !== 'append' && item.projectId === activeProjectId
+                                        && saved && item.chapter && have.has(item.chapter.id)));
     try {
-        localStorage.setItem('writingData', json);
-    } catch (e) {
-        // Browser storage is full. The chapter text matters most: free the
-        // Writing Record's local copy (backed up to the cloud for signed-in
-        // writers) and try again. Either way, carry on so the cloud save
-        // still happens.
-        if (window.DPEvidence) window.DPEvidence.dropLocal();
-        try { localStorage.setItem('writingData', json); }
-        catch (e2) { console.error('Local save failed (storage full):', e2); setSaveStatus && setSaveStatus('local-only'); }
+        if (keep.length) localStorage.setItem('dpSprintInbox', JSON.stringify(keep));
+        else localStorage.removeItem('dpSprintInbox');
+    } catch (e) { /* leave the inbox as it was */ }
+}
+
+// ── Word Runner sprints added to the END of an existing chapter ──────────────
+// Word Runner queues these (mode 'append') and opens WRITE, which adds them
+// here, where the project's chapters are current: for signed-in writers only
+// after the cloud copy has been combined with this device's (dpAuthChanged),
+// so the sprint goes after the newest text, never onto an old copy.
+//
+// The sprint only ever goes after the chapter's last line: nothing already
+// written is changed. The chapter's text before the sprint is kept in
+// version history first. If the chapter has since been deleted, the sprint
+// becomes a new chapter instead, so its words are never dropped.
+let applyingSprints = false;
+async function applySprintAppends() {
+    if (applyingSprints) return;
+    let inbox;
+    try { inbox = JSON.parse(localStorage.getItem('dpSprintInbox') || '[]'); } catch (e) { return; }
+    if (!Array.isArray(inbox)) return;
+    const mine = inbox.filter(it => it && it.mode === 'append' && it.projectId === activeProjectId && it.html);
+    if (!mine.length) return;
+    applyingSprints = true;
+    const done = [], landed = [];
+    try {
+        for (const it of mine) {
+            const html = sanitizeHtml(it.html);
+            let ch = writingData.chapters.find(c => c.id === it.chapterId);
+            let isNew = false;
+            if (ch && (ch.content || '').endsWith(html)) { done.push(it.id); landed.push(ch); continue; }  // already added
+            if (!ch) {
+                ch = { id: makeId(), title: it.fallbackTitle || 'Sprint', order: writingData.chapters.length,
+                       wordCount: 0, content: '', updatedAt: Date.now() };
+                writingData.chapters.push(ch);
+                isNew = true;
+            }
+            const before = ch.content || '';
+            if (!isNew && before && window.DPVersions && window.DPVersions.saveBeforeSync) {
+                try { await window.DPVersions.saveBeforeSync(ch.id, before, activeProjectId); }
+                catch (e) { console.warn('Version before sprint not saved:', e); }
+            }
+            const prev = { content: ch.content, wordCount: ch.wordCount, updatedAt: ch.updatedAt };
+            ch.content   = before + html;
+            ch.wordCount = countWords(ch.content);   // new words wait for SYNC AND SAVE (syncedWords unchanged)
+            ch.updatedAt = Date.now();
+            if (!saveMeta()) {
+                // Couldn't save on this device: undo, keep it queued, try again later
+                if (isNew) writingData.chapters = writingData.chapters.filter(c => c !== ch);
+                else Object.assign(ch, prev);
+                break;
+            }
+            done.push(it.id);
+            landed.push(ch);
+            if (window.DPEvidence && window.DPEvidence.recordSprint) {
+                try {
+                    const tmp = document.createElement('div'); tmp.innerHTML = before;
+                    window.DPEvidence.recordSprint(ch.id, activeProjectId, tmp.textContent || '', it.stats || {}, isNew);
+                } catch (e) { console.warn('Writing Record:', e); }
+            }
+            if (typeof scheduleCloudSave === 'function') scheduleCloudSave(ch);
+        }
+    } finally {
+        applyingSprints = false;
     }
+    if (done.length) {
+        try {
+            const now = JSON.parse(localStorage.getItem('dpSprintInbox') || '[]');
+            const keep = (Array.isArray(now) ? now : []).filter(it => !(it && done.includes(it.id)));
+            if (keep.length) localStorage.setItem('dpSprintInbox', JSON.stringify(keep));
+            else localStorage.removeItem('dpSprintInbox');
+        } catch (e) { /* the content check above stops a second add */ }
+    }
+    if (landed.length) {
+        recountChapters();
+        reconcileSyncLedger();
+        renderAll();
+        updateFooter();
+        // Show where the sprint went: open the chapter at its new last line
+        const last = landed[landed.length - 1];
+        const el = document.getElementById('chap_' + last.id);
+        if (el) el.classList.add('open');
+        setTimeout(() => {
+            const ed = document.getElementById('cheditor_' + last.id);
+            if (ed) ed.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        }, 80);
+        const st = document.getElementById('writeSaveStatus');
+        if (st) {
+            st.textContent = `SPRINT ADDED TO THE END OF "${(last.title || '').toUpperCase()}"`;
+            st.style.color = 'var(--green-ink)';
+            setTimeout(() => { if (st.textContent.indexOf('SPRINT ADDED') === 0) st.textContent = ''; }, 6000);
+        }
+    } else if (mine.length && done.length < mine.length) {
+        setSaveStatus('device-full');
+    }
+}
+function sprintAppendsWaiting() {
+    try {
+        const inbox = JSON.parse(localStorage.getItem('dpSprintInbox') || '[]');
+        return Array.isArray(inbox) && inbox.some(it => it && it.mode === 'append' && it.projectId === activeProjectId);
+    } catch (e) { return false; }
+}
+
+// Returns true if this device's copy was saved.
+function saveMeta() {
+    // If browser storage is full, free the Writing Record's local copy (backed
+    // up to the cloud for signed-in writers) and try again: the chapter text
+    // matters most. Either way, carry on so the cloud save still happens.
+    const res = window.DPChapterStore.writeMain(writingData, localStorage,
+        () => { if (window.DPEvidence) window.DPEvidence.dropLocal(); });
+    if (!res.ok) {
+        console.error('Local save failed (storage full):', res.reason);
+        if (typeof setSaveStatus === 'function') setSaveStatus('device-full');
+    }
+    return res.ok;
 }
 
 function makeId() {
@@ -1190,6 +1325,10 @@ function setSaveStatus(state) {
         el.textContent = 'OFFLINE — SAVED ON THIS DEVICE';
         el.style.color = 'var(--text-dim)';
         el.title = 'Your writing is saved in this browser and will be backed up to the cloud when you\'re back online.';
+    } else if (state === 'device-full') {
+        el.textContent = localStorage.getItem('dpUserId') ? 'THIS DEVICE IS FULL — SAVING TO CLOUD ONLY' : 'NOT SAVED — THIS DEVICE\'S STORAGE IS FULL';
+        el.style.color = 'var(--red-ink)';
+        el.title = 'Use BACKUP in the ··· menu to keep a copy of your writing.';
     } else if (state === 'local-only') {
         el.textContent = 'SAVED LOCALLY — cloud sync failed';
         el.style.color = 'var(--red-ink)';
@@ -1285,6 +1424,10 @@ document.addEventListener('dpAuthChanged', async function(e) {
     if (!e.detail.user || !window.pullWritingFromCloud) return;
     const cloudChapters = await window.pullWritingFromCloud(activeProjectId);
     if (!cloudChapters) {
+        if (sprintAppendsWaiting()) {
+            const st = document.getElementById('writeSaveStatus');
+            if (st) { st.textContent = 'SPRINT WAITING — IT WILL BE ADDED WHEN DRAFT PUNK CAN REACH THE CLOUD'; st.style.color = 'var(--text-dim)'; }
+        }
         // The cloud couldn't be read (offline or an error). Don't push old
         // local copies over chapters that may be newer in the cloud; edits
         // made from here on still save as normal.
@@ -1324,6 +1467,9 @@ document.addEventListener('dpAuthChanged', async function(e) {
     } else if (result.changed) {
         setSaveStatus('saved');
     }
+
+    // Chapters are now current: add any sprint waiting for the end of one
+    applySprintAppends();
 });
 
 // ── Font size ─────────────────────────────────────────────────────────────────
@@ -1412,6 +1558,9 @@ function escapeHtml(str) {
 // ── Boot ──────────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
     init();
+    // Writers not signed in: chapters here are the only copy, so add any
+    // waiting sprint now. Signed-in writers: after the cloud merge.
+    if (!localStorage.getItem('dpUserId')) applySprintAppends();
     applyWriteAreaFontSize();
     if (!navigator.onLine) setSaveStatus('offline');
     // Data menu → RESTORE on another page brings the writer here

@@ -44,6 +44,13 @@ window.exportData = async function() {
     const chaptersByProject = {};
     const local = data.writingData;
     if (local && local.projectId && Array.isArray(local.chapters)) chaptersByProject[local.projectId] = local.chapters.slice();
+    // Other projects' chapters kept on this device (chapter-store.js). For
+    // writers who aren't signed in these are the only copy.
+    if (window.DPChapterStore) {
+        window.DPChapterStore.allSetAside().forEach(({ projectId, chapters }) => {
+            if (projectId && !chaptersByProject[projectId]) chaptersByProject[projectId] = chapters.slice();
+        });
+    }
 
     let cloudMissed = false;
     const projectIds = Object.keys((data.draftPunkData && data.draftPunkData.projects) || {});

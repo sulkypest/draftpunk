@@ -126,6 +126,7 @@
                 <div class="bar-container" style="margin-bottom:15px;">
                     <div id="sprintBar" class="bar-fill"></div>
                 </div>
+                <div id="sprintReachedNote" class="hidden" style="text-align:center;font-size:0.8rem;letter-spacing:1px;color:var(--neon);margin:-6px 0 12px;">TARGET HIT. KEEP GOING, OR FINISH WHEN YOU'RE READY.</div>
             </div>
 
             <!-- Textarea (persists after sprint) -->
@@ -133,8 +134,10 @@
                 <textarea id="sprintText" class="sprint-textarea" placeholder="Write or paste your words here..." oninput="onSprintInput()"></textarea>
                 <div style="display:flex;gap:10px;margin-top:10px;">
                     <button class="btn-secondary" id="abandonBtn" onclick="stopSprint()" style="flex:1;">ABANDON SPRINT</button>
-                    <button id="copyBtn" class="hidden" onclick="copySprintText()" style="flex:1;">COPY TEXT</button>
+                    <button id="addBtn" class="hidden" onclick="addSprintToWrite()" style="flex:1;">+ ADD TO WRITE</button>
+                    <button id="copyBtn" class="btn-secondary hidden" onclick="copySprintText()" style="flex:1;">COPY TEXT</button>
                 </div>
+                <div id="sprintSavedNote" class="hidden" style="font-size:0.8rem;color:var(--text-dim);margin-top:8px;"></div>
             </div>
 
         </div>
@@ -154,27 +157,48 @@
         </div>
     </div>
 
-    <!-- Failed overlay -->
-    <div id="wrFailOverlay" class="overlay" onclick="closeFailOverlay()">
-        <div class="congrats-circle">
-            <h2 class="poster-head poster-head-red">RESCUE FAILED</h2>
-            <p style="margin:6px 0;">You wrote <strong id="wrFailWords">0</strong> of <strong id="wrFailTarget">0</strong> words.</p>
-            <p style="font-size:0.85rem;color:var(--text-dim);margin:6px 0;">Your buddy is still out there.</p>
-            <div style="font-size:0.75rem;color:var(--text-dim);margin-top:12px;letter-spacing:1px;">CLICK TO CONTINUE</div>
+    <!-- Where should the sprint go? -->
+    <div id="wrPlaceOverlay" class="overlay">
+        <div class="congrats-box" role="dialog" aria-modal="true" aria-labelledby="wrPlaceTitle" style="max-width:420px;width:90%;text-align:left;">
+            <h2 id="wrPlaceTitle" style="color:var(--neon);margin-bottom:16px;text-align:center;">ADD TO WRITE</h2>
+            <label style="display:flex;gap:10px;align-items:center;justify-content:flex-start;margin-bottom:12px;cursor:pointer;">
+                <input type="radio" name="wrPlace" value="new" checked onchange="onPlaceChange()" style="width:auto;flex:none;margin:0;"> AS A NEW CHAPTER
+            </label>
+            <label style="display:flex;gap:10px;align-items:center;justify-content:flex-start;margin-bottom:8px;cursor:pointer;">
+                <input type="radio" name="wrPlace" value="end" onchange="onPlaceChange()" style="width:auto;flex:none;margin:0;"> AT THE END OF
+            </label>
+            <select id="wrPlaceChapter" aria-label="Chapter" style="width:100%;margin-bottom:8px;" disabled></select>
+            <p style="font-size:0.75rem;color:var(--text-dim);margin:0 0 14px;line-height:1.5;">Goes after the chapter's last line. Nothing you've already written is changed.</p>
+            <div style="display:flex;gap:10px;">
+                <button onclick="confirmPlace()" style="flex:1;">ADD</button>
+                <button class="btn-secondary" onclick="closePlaceOverlay()" style="flex:1;">CANCEL</button>
+            </div>
         </div>
     </div>
-
+    <!-- Missed-target overlay: words written come first, and they can still go to WRITE -->
+    <div id="wrFailOverlay" class="overlay">
+        <div class="congrats-circle">
+            <h2 id="wrFailTitle" class="poster-head poster-head-red">TIME'S UP</h2>
+            <p style="margin:6px 0;">You wrote <strong id="wrFailWords">0</strong> <span id="wrFailWordsLabel">words</span>.</p>
+            <p id="wrFailMessage" style="font-size:0.85rem;color:var(--text-dim);margin:6px 0;white-space:pre-line;line-height:1.5;"></p>
+            <div style="display:flex;gap:10px;margin-top:12px;">
+                <button id="wrFailAddBtn" onclick="addSprintToWrite()" style="flex:1;">+ ADD TO WRITE</button>
+                <button class="btn-secondary" onclick="closeFailOverlay()" style="flex:1;">CLOSE</button>
+            </div>
+        </div>
+    </div>
     <script src="theme.js?v=20261123f"></script>
     <script src="sounds.js?v=20261123f"></script>
     <script src="sidebar.js?v=20261124a"></script>
     <script src="period-notice.js?v=20261123f"></script>
     <script src="streak.js?v=20261123f"></script>
     <script src="streak-ui.js?v=20261123f"></script>
-    <script src="backup.js?v=20261123f"></script>
-    <script src="wordrunner-data.js?v=20261123f"></script>
-    <script src="evidence.js?v=20261123f"></script>
+    <script src="chapter-store.js?v=20261208b"></script>
+    <script src="backup.js?v=20261208b"></script>
+    <script src="wordrunner-data.js?v=20261208b"></script>
+    <script src="evidence.js?v=20261208b"></script>
     <script src="wordcount.js?v=20261123f"></script>
-    <script src="wordrunner.js?v=20261123f"></script>
+    <script src="wordrunner.js?v=20261208b"></script>
     <script src="data-merge.js?v=20261123f"></script>
     <script type="module" src="sync.js?v=20261123f"></script>
     <script>

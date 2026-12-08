@@ -276,6 +276,49 @@
             if (window.pushEvidenceToCloud) setTimeout(() => pushChapter(id), 3000);
         },
 
+        // A Word Runner sprint added to a chapter (Dec 2026). `s` holds what
+        // the sprint box measured as it was written: characters typed, pasted
+        // and deleted, each paste (time and size), the minutes with writing
+        // in them (minute numbers since 1970) and the final word count.
+        // isNew: the sprint became a new chapter. Otherwise it was added to
+        // the end of an existing one: that chapter's record (or, if it has
+        // none, a new one counting its earlier text as untracked) is added to.
+        recordSprint(id, projectId, existingText, s, isNew) {
+            const d = load();
+            let rec;
+            if (isNew) {
+                rec = d.chapters[id] = { projectId, startedAt: Date.now(), baselineChars: 0, baselineWords: 0,
+                                         mine: emptyCounters(), others: {} };
+            } else {
+                rec = ensure(id, projectId, existingText || '');
+            }
+            const n = v => Math.max(0, Number(v) || 0);
+            const now = Date.now(), c = rec.mine, day = today(rec, now);
+            const typed = n(s.typed), pasted = n(s.pasted), deleted = n(s.deleted);
+            c.typed += typed;     day.typed += typed;
+            c.pasted += pasted;   day.pasted += pasted;
+            c.deleted += deleted; day.deleted += deleted;
+            (Array.isArray(s.pastes) ? s.pastes : []).forEach(p => {
+                c.pastes.push({ t: n(p.t) || now, c: n(p.c), w: n(p.w), k: 'pasted', note: 'Word Runner sprint' });
+            });
+            while (c.pastes.length > MAX_PASTES) {
+                const old = c.pastes.shift();
+                c.earlierPastes++; c.earlierPastedChars += old.c || 0;
+            }
+            // Active minutes, on the day each minute fell
+            const mins = Array.from(new Set((Array.isArray(s.minutes) ? s.minutes : []).map(Number)))
+                .filter(m => m > 0).sort((a, b) => a - b);
+            mins.forEach(m => {
+                if (m === c.lastMinute) return;
+                today(rec, m * 60000).min++;
+            });
+            if (mins.length) c.lastMinute = Math.max(c.lastMinute || 0, mins[mins.length - 1]);
+            day.words += n(s.words);
+            rec.sprint = true;
+            saveNow();
+            if (window.pushEvidenceToCloud) setTimeout(() => pushChapter(id), 3000);
+        },
+
         removeChapter(id) {
             const d = load();
             if (d.chapters[id]) { delete d.chapters[id]; saveNow(); }
