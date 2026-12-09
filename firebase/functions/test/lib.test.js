@@ -114,3 +114,40 @@ test('reminder uses the account-wide streak and mentions freezes', () => {
     const s4 = { ...streak, last: '2026-11-10', freezes: 1 };
     assert.strictEqual(lib.reminderDecision(settings(), dp({}), at('2026-11-16T19:05:00Z'), s4).status.streak, 0);
 });
+
+test('streak lost: said once, on the first day the streak is gone, instead of the reminder', () => {
+    const base = { v: 1, start: '2026-11-06', last: '2026-11-14', freezes: 0, days: {}, frozen: [] };
+    // 9-day streak, missed the 15th, no freezes: gone on the 16th
+    const d = lib.reminderDecision(settings(), dp({}), at('2026-11-16T19:05:00Z'), base);
+    assert.strictEqual(d.send, true);
+    assert.strictEqual(d.status.lostStreak, 9);
+    const m = lib.reminderMessage(d.status);
+    assert.strictEqual(m.title, lib.LOST_STREAK_MESSAGE.title);
+    assert.strictEqual(m.body, lib.LOST_STREAK_MESSAGE.body);
+    // Next day: not said again, back to the ordinary reminder
+    const d2 = lib.reminderDecision(settings(), dp({}), at('2026-11-17T19:05:00Z'), base);
+    assert.strictEqual(d2.status.lostStreak, 0);
+    assert.match(lib.reminderMessage(d2.status).title, /TIME TO WRITE/);
+    // Short streaks are let go quietly
+    const short = { ...base, start: '2026-11-13' };   // 2 days
+    const d3 = lib.reminderDecision(settings(), dp({}), at('2026-11-16T19:05:00Z'), short);
+    assert.strictEqual(d3.status.lostStreak, 2);
+    assert.match(lib.reminderMessage(d3.status).title, /TIME TO WRITE/);
+    // Already writing again today: nothing sent at all
+    const back = { ...base, start: '2026-11-16', last: '2026-11-16' };
+    assert.strictEqual(lib.reminderDecision(settings(), dp({}), at('2026-11-16T19:05:00Z'), back).reason, 'wrote-today');
+    // Reminders off: no lost message either
+    const off = settings(); off.reminder.enabled = false;
+    assert.strictEqual(lib.reminderDecision(off, dp({}), at('2026-11-16T19:05:00Z'), base).send, false);
+});
+
+test('streak lost: a freeze that covers the missed day means no lost message', () => {
+    const covered = { v: 1, start: '2026-11-06', last: '2026-11-14', freezes: 1, days: {}, frozen: [] };
+    const d = lib.reminderDecision(settings(), dp({}), at('2026-11-16T19:05:00Z'), covered);
+    assert.strictEqual(d.status.lostStreak, 0);
+    assert.strictEqual(d.status.streak, 10);
+    // Freezes run out the day after: lost then, counting the frozen day
+    const d2 = lib.reminderDecision(settings(), dp({}), at('2026-11-17T19:05:00Z'), covered);
+    assert.strictEqual(d2.status.lostStreak, 10);
+    assert.strictEqual(lib.reminderMessage(d2.status).title, lib.LOST_STREAK_MESSAGE.title);
+});
