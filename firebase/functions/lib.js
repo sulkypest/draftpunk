@@ -57,11 +57,14 @@ function daysBetween(a, b) {   // b - a, for 'YYYY-MM-DD' keys
 //   streak:     the writer streak that ends at midnight if they don't write
 //               today (0 if none is alive)
 //   freezes:    streak freezes held (a freeze would cover today if missed)
+//   lostStreak: on the first day a streak is gone (freezes couldn't cover the
+//               missed days), how long it had been, counting frozen days;
+//               otherwise 0. Only one day per streak, so it's said once.
 // Uses the account-wide streak (dpStreak) when the writer has one, otherwise
 // the best per-project streak, as before.
 function writingStatus(draftPunkData, today, yesterday, dpStreak) {
     const projects = Object.values((draftPunkData && draftPunkData.projects) || {});
-    let wroteToday = false, streak = 0, freezes = 0;
+    let wroteToday = false, streak = 0, freezes = 0, lostStreak = 0;
     for (const p of projects) {
         if (!p) continue;
         if (p.lastWritingDate === today) wroteToday = true;
@@ -75,9 +78,10 @@ function writingStatus(draftPunkData, today, yesterday, dpStreak) {
             const missed = daysBetween(dpStreak.last, today) - 1;   // days with no writing before today
             if (missed <= 0) streak = daysBetween(dpStreak.start, dpStreak.last) + 1;
             else if (freezes >= missed) { streak = daysBetween(dpStreak.start, today); freezes -= missed; }
+            else if (missed === freezes + 1) lostStreak = daysBetween(dpStreak.start, dpStreak.last) + 1 + freezes;
         }
     }
-    return { wroteToday, streak, freezes, hasProjects: projects.length > 0 };
+    return { wroteToday, streak, freezes, lostStreak, hasProjects: projects.length > 0 };
 }
 
 // Should the daily reminder go out right now?
@@ -96,7 +100,18 @@ function reminderDecision(settings, draftPunkData, now = new Date(), dpStreak = 
     return { send: true, reason: 'due', local, status };
 }
 
+// Streak-lost message: sent instead of that day's ordinary reminder (same
+// time, same on/off switch), so a writer still gets one message a day at most.
+// Short streaks are let go quietly.
+const LOST_STREAK_MIN = 3;
+// Wording: Ross's own copy. Change only with his say-so.
+const LOST_STREAK_MESSAGE = {
+    title: 'ACHIEVEMENT UNLOCKED! FINGERLESS FANDANGO!',
+    body: 'You have failed to muster even the bare minimum of words and we can only assume your fingers have fallen off or you lack the will!\n\nYour reward - this message and a healthy dose of frustration delivered to your waiting characters.'
+};
+
 function reminderMessage(status) {
+    if (status && status.lostStreak >= LOST_STREAK_MIN) return { ...LOST_STREAK_MESSAGE, kind: 'streak-lost' };
     if (status && status.streak > 1 && status.freezes > 0) {
         return {
             title: `KEEP YOUR ${status.streak}-DAY STREAK`,
@@ -344,6 +359,7 @@ module.exports = {
     AGE_STEP_START, ageFromYM, underageDeletionDue, LEADERBOARD_FIELDS, leaderboardRecord,
     REPORT_REASONS, reportPathAllowed, reportEmail,
     DEFAULT_REMINDER_TIME, REMINDER_WINDOW_MIN, QUIET_START, QUIET_END,
+    LOST_STREAK_MIN, LOST_STREAK_MESSAGE,
     localParts, parseTime, inQuietHours, writingStatus, reminderDecision, reminderMessage,
     socialMessage, groupRecipients, isDeadTokenError,
     CODE_TTL_MS, CODE_MAX_ATTEMPTS, RESEND_GAP_MS, CODES_PER_HOUR, QUOTA_WARN_AT,
