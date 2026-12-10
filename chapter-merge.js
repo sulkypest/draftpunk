@@ -71,7 +71,29 @@
         return { chapters: sorted, toPush, replaced, changed };
     }
 
-    const api = { merge };
+    // Chapters merged into another chapter on some device (Dec 2026). The
+    // Writing Record copy of such a chapter is marked { chapterMerged,
+    // foldedInto, foldedAt }. A copy of it here or in the cloud that hasn't
+    // changed since the merge is a leftover: its text is in the chapter it
+    // was merged into. A copy changed after the merge is kept, as usual.
+    // Returns the set of chapter ids to leave out.
+    function mergedAway(localChapters, cloudChapters, evidenceDocs) {
+        const marks = {};
+        (Array.isArray(evidenceDocs) ? evidenceDocs : []).forEach(d => {
+            if (d && d.id && d.chapterMerged && d.foldedInto && Number(d.foldedAt) > 0) marks[d.id] = Number(d.foldedAt);
+        });
+        const gone = new Set();
+        const copies = {};
+        [localChapters, cloudChapters].forEach(list => (Array.isArray(list) ? list : []).forEach(c => {
+            if (c && c.id && marks[c.id]) (copies[c.id] = copies[c.id] || []).push(c);
+        }));
+        Object.keys(copies).forEach(id => {
+            if (copies[id].every(c => t(c) <= marks[id])) gone.add(id);
+        });
+        return gone;
+    }
+
+    const api = { merge, mergedAway };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     if (typeof window !== 'undefined') window.DPChapterMerge = api;
 })(this);

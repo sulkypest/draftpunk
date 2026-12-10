@@ -1619,11 +1619,11 @@ body {
     border-color: var(--neon) !important;
 }
 
-/* Chapter options menu: phones get one ⋯ button instead of five small ones */
-.write-ch-more { display: none; font-size: 1rem; line-height: 1; padding: 2px 9px; }
+/* Chapter options menu: phones get one ⋯ button instead of five small ones;
+   wider screens keep the small buttons and have ⋯ for the rest (merge) */
+.write-ch-more { display: inline-block; font-size: 1rem; line-height: 1; padding: 2px 9px; }
 @media (max-width: 600px) {
     .write-chapter-header .write-ch-btn:not(.write-ch-more) { display: none; }
-    .write-ch-more { display: inline-block; }
 }
 .ch-menu {
     position: fixed; z-index: 400;

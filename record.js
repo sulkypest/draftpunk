@@ -47,17 +47,19 @@
         const snap = {
             v: 1, title: proj.title || 'UNTITLED PROJECT', author: author || '',
             chapterScope: { included: chapters.length, total: all.length },
-            generatedAt: Date.now(), chapters: [], days: {}, pastes: [],
-            totals: { typed: 0, pasted: 0, dropped: 0, imported: 0, deleted: 0, untrackedWords: 0, words: 0, earlierPastes: 0, earlierPastedChars: 0 },
+            generatedAt: Date.now(), chapters: [], days: {}, pastes: [], moves: [],
+            totals: { typed: 0, pasted: 0, dropped: 0, imported: 0, deleted: 0, untrackedWords: 0, words: 0, earlierPastes: 0, earlierPastedChars: 0, moved: 0 },
             startedAt: 0
         };
+        const titleOf = {};
+        chapters.forEach(ch => { titleOf[ch.id] = ch.title || 'Untitled'; });
         chapters.forEach(ch => {
             const words = ch.wordCount != null ? ch.wordCount : countWordsHtml(ch.content);
             const s = window.DPEvidence && window.DPEvidence.summarise(ch.id);
             const row = {
                 title: ch.title || 'Untitled', words: words,
                 startedAt: s ? s.startedAt : 0,
-                untrackedWords: s ? s.baselineWords : words,
+                untrackedWords: s ? s.baselineWords + (s.foldedBaselineWords || 0) : words,
                 typed: s ? s.typed : 0, pasted: s ? s.pasted : 0, dropped: s ? s.dropped : 0,
                 imported: s ? s.imported : 0, deleted: s ? s.deleted : 0,
                 pasteCount: s ? s.pastes.length + s.earlierPastes : 0,
@@ -71,6 +73,14 @@
                 T.earlierPastes += s.earlierPastes; T.earlierPastedChars += s.earlierPastedChars;
                 if (s.startedAt && (!snap.startedAt || s.startedAt < snap.startedAt)) snap.startedAt = s.startedAt;
                 s.pastes.forEach(p => snap.pastes.push({ t: p.t, c: p.c, w: p.w || 0, k: p.k || 'pasted', ch: row.title, note: p.note || '' }));
+                T.moved += s.moved || 0;
+                (s.moves || []).forEach(m => {
+                    const from = String(m.from || '');
+                    const within = from === ch.id || (s.folded || []).includes(from);
+                    snap.moves.push({ t: m.t, c: m.c, w: m.w || 0, ch: row.title,
+                                      from: from === ch.id ? 'within' : within ? 'folded' : (titleOf[from] ? 'chapter' : 'outside'),
+                                      fromTitle: !within && titleOf[from] ? titleOf[from] : '' });
+                });
                 Object.entries(s.days).forEach(([k, v]) => {
                     const d = snap.days[k] || (snap.days[k] = { typed: 0, pasted: 0, deleted: 0, min: 0, words: 0 });
                     d.typed += v.typed; d.pasted += v.pasted; d.deleted += v.deleted; d.min += v.min; d.words += v.words;
@@ -78,6 +88,7 @@
             }
         });
         snap.pastes.sort((a, b) => a.t - b.t);
+        snap.moves.sort((a, b) => a.t - b.t);
         return snap;
     }
 
@@ -94,6 +105,9 @@
         const pastedWords = pastes.filter(p => p.k !== 'imported').reduce((s, p) => s + (num(p.w) || charsToWords(p.c)), 0);
         const importedWords = pastes.filter(p => p.k === 'imported').reduce((s, p) => s + (num(p.w) || charsToWords(p.c)), 0);
         const maxMins = days.reduce((m, [, d]) => Math.max(m, num(d.min)), 1);
+        const moves = Array.isArray(snap.moves) ? snap.moves : [];
+        const movedWords = moves.reduce((s, m) => s + (num(m.w) || charsToWords(m.c)), 0);
+        const movesOutside = moves.filter(m => m.from === 'outside');
 
         const sc = snap.chapterScope;
         const scope = sc && sc.total && sc.included < sc.total ? ` · Covers ${fmt(sc.included)} of ${fmt(sc.total)} chapters` : '';
@@ -138,6 +152,10 @@
                 <div><b>${fmt(pasteCount)}</b><span>paste${pasteCount === 1 ? '' : 's'}${pastedWords ? ' (~' + fmt(pastedWords) + ' words)' : ''}</span></div>
                 <div><b>${fmt(T.untrackedWords)}</b><span>words already written before the record began (untracked)</span></div>
             </div>`;
+            if (moves.length) {
+                html += `<p class="record-muted">The writer moved their own text ${fmt(moves.length)} time${moves.length === 1 ? '' : 's'} (~${fmt(movedWords)} words), by cutting or copying it from a chapter and pasting it into one. Moved text was counted where it was first written, so it is not counted again as typed or pasted.${movesOutside.length
+                    ? ` <b>${fmt(movesOutside.length)} of these came from a chapter that is not in this record</b> (left out of it, or since deleted), so how that text was first entered is not shown here.` : ''}</p>`;
+            }
         }
 
         // Timeline
@@ -175,19 +193,26 @@
             html += `</tbody></table></div>`;
         }
 
-        // Paste log
-        if (pastes.length || num(T.earlierPastes)) {
-            html += `<h2 class="record-h2">PASTE AND IMPORT LOG</h2>
-                <p class="record-muted">Every time text was pasted, dropped or imported. Only the time and size are kept, never the text itself.</p>
+        // Paste log (and moves of the writer's own text, Dec 2026)
+        if (pastes.length || num(T.earlierPastes) || moves.length) {
+            html += `<h2 class="record-h2">${moves.length ? 'PASTE, MOVE AND IMPORT LOG' : 'PASTE AND IMPORT LOG'}</h2>
+                <p class="record-muted">Every time text was pasted, dropped${moves.length ? ', moved' : ''} or imported. Only the time and size are kept, never the text itself.</p>
                 <div class="record-table-wrap"><table class="record-table"><thead><tr><th>When</th><th>Chapter</th><th>Size</th><th>How</th></tr></thead><tbody>`;
-            const shown = pastes.slice().reverse().slice(0, 200);
+            const rows = [...pastes.map(p => ({ ...p, _move: false })), ...moves.map(m => ({ ...m, _move: true }))]
+                .sort((a, b) => num(a.t) - num(b.t));
+            const shown = rows.reverse().slice(0, 200);
             shown.forEach(p => {
                 const words = num(p.w) ? fmt(p.w) + ' words' : '~' + fmt(Math.max(1, charsToWords(p.c))) + ' words';
-                const how = p.k === 'imported' ? 'Imported from a file' : p.k === 'dropped' ? 'Dropped in' : 'Pasted' + (p.note ? ' (' + esc(p.note) + ')' : '');
+                const how = p._move
+                    ? (p.from === 'within' ? 'Moved within this chapter'
+                        : p.from === 'folded' ? 'Moved from a chapter since folded into this one (its record is included here)'
+                        : p.from === 'chapter' ? 'Moved from “' + esc(p.fromTitle) + '”'
+                        : '<b>Moved from a chapter not in this record</b>')
+                    : p.k === 'imported' ? 'Imported from a file' : p.k === 'dropped' ? 'Dropped in' : 'Pasted' + (p.note ? ' (' + esc(p.note) + ')' : '');
                 html += `<tr><td>${esc(fmtDateTime(p.t))}</td><td>${esc(p.ch)}</td><td>${words}</td><td>${how}</td></tr>`;
             });
             html += `</tbody></table></div>`;
-            const more = pastes.length - shown.length + num(T.earlierPastes);
+            const more = Math.max(0, pastes.length - shown.filter(r => !r._move).length) + num(T.earlierPastes);
             if (more > 0) html += `<p class="record-muted">Plus ${fmt(more)} earlier paste${more === 1 ? '' : 's'} not listed individually.</p>`;
         }
 
@@ -195,6 +220,7 @@
             <div class="record-about">
                 <p>Draft Punk records how text arrives in each chapter as it is written: typed (on a keyboard, a phone keyboard or by dictation, including Word Runner sprints), pasted, dropped in, or imported from a file. Deletions and active writing time are recorded too. The text itself is not part of this record.</p>
                 <p>Text that was already in a chapter when its record began is shown as <b>untracked</b>: it is not counted as either typed or pasted.</p>
+                <p>When a writer moves their own text (cuts or copies it from one of their chapters and pastes it into one), or merges two chapters, the text keeps the record it already had: it is not counted again as typed or pasted. Each move is listed in the log.</p>
                 <p>This record shows how text was entered into Draft Punk. It cannot show who composed it: text from elsewhere can be retyped by hand, and the record is kept on the writer's own devices. It is evidence of a writing process, not proof of authorship.</p>
                 ${opts.shared && snap.issuedBy === 'draft-punk' ? '<p>The figures are recorded on the writer’s own devices as they write and saved to their account. Draft Punk issues the report from that saved record; the writer can’t change the report itself.</p>' : ''}
                 ${opts.shared ? '<p>This is a snapshot from the date above and does not update by itself.</p>' : ''}

@@ -40,7 +40,25 @@
 
     function emptyCounters() {
         return { typed: 0, pasted: 0, dropped: 0, imported: 0, deleted: 0,
-                 pastes: [], earlierPastes: 0, earlierPastedChars: 0, days: {}, lastMinute: 0 };
+                 pastes: [], earlierPastes: 0, earlierPastedChars: 0, days: {}, lastMinute: 0,
+                 // Moving your own text (Dec 2026). Text cut or copied from a
+                 // chapter and pasted into one in the same project is counted
+                 // once, where it first arrived: not again as typed or pasted.
+                 moved: 0, moves: [],
+                 gave: {},                 // chapter id -> characters moved out of this chapter into it
+                 folded: [],               // ids of chapters whose records were folded into this one
+                 foldedBaselineChars: 0,   // their untracked text
+                 foldedBaselineWords: 0 };
+    }
+    function fill(c) {          // records made before Dec 2026 lack the newer fields
+        if (!c) return c;
+        if (!(Number(c.moved) >= 0)) c.moved = 0;
+        if (!Array.isArray(c.moves)) c.moves = [];
+        if (!c.gave || typeof c.gave !== 'object') c.gave = {};
+        if (!Array.isArray(c.folded)) c.folded = [];
+        if (!(Number(c.foldedBaselineChars) >= 0)) c.foldedBaselineChars = 0;
+        if (!(Number(c.foldedBaselineWords) >= 0)) c.foldedBaselineWords = 0;
+        return c;
     }
 
     let data = null;
@@ -104,10 +122,12 @@
             scheduleSave();
         }
         if (!rec.mine) rec.mine = emptyCounters();
+        fill(rec.mine);
         if (!rec.others) rec.others = {};
         return rec;
     }
 
+    function d0() { return load(); }
     const lastLen   = {};   // chapter id -> text length after the last recorded change
     const lastWords = {};
     const pending   = {};   // chapter id -> { source, inserted } set just before a known insert
@@ -149,6 +169,15 @@
             ['typed', 'pasted', 'deleted', 'min', 'words'].forEach(f => t[f] += Number(v && v[f]) || 0);
         }));
         out.lastMinute = Math.max(Number(a.lastMinute) || 0, Number(b.lastMinute) || 0);
+        out.moved = (Number(a.moved) || 0) + (Number(b.moved) || 0);
+        out.moves = [...(Array.isArray(a.moves) ? a.moves : []), ...(Array.isArray(b.moves) ? b.moves : [])]
+            .sort((x, y) => x.t - y.t);
+        if (out.moves.length > MAX_PASTES) out.moves.splice(0, out.moves.length - MAX_PASTES);
+        [a.gave, b.gave].forEach(g => Object.entries(g && typeof g === 'object' ? g : {})
+            .forEach(([k, v]) => { out.gave[k] = (out.gave[k] || 0) + (Number(v) || 0); }));
+        out.folded = Array.from(new Set([...(Array.isArray(a.folded) ? a.folded : []), ...(Array.isArray(b.folded) ? b.folded : [])]));
+        out.foldedBaselineChars = (Number(a.foldedBaselineChars) || 0) + (Number(b.foldedBaselineChars) || 0);
+        out.foldedBaselineWords = (Number(a.foldedBaselineWords) || 0) + (Number(b.foldedBaselineWords) || 0);
         return out;
     }
 
@@ -200,8 +229,10 @@
         },
 
         // Called by the paste handler just before inserting pasted text
-        notePaste(id, text, source) {
-            pending[id] = { source: source || 'pasted', inserted: (text || '').length, words: wordsIn(text) };
+        // source 'moved': the writer's own text from a chapter of this project
+        // (write.js recognises it). move: { from, cut, cutChars, cutDay }.
+        notePaste(id, text, source, move) {
+            pending[id] = { source: source || 'pasted', inserted: (text || '').length, words: wordsIn(text), move: move || null };
         },
 
         // Called on every input event in a chapter editor
@@ -222,7 +253,26 @@
             const removed = Math.max(0, inserted - delta);
 
             const c = rec.mine, day = today(rec, now);
-            if (inserted > 0) {
+            if (inserted > 0 && source === 'moved') {
+                // Already counted where it first arrived: not typed, not pasted
+                const mv = (p && p.move) || {};
+                c.moved = (c.moved || 0) + inserted;
+                c.moves.push({ t: now, c: inserted, w: p ? p.words : 0, from: String(mv.from || '') });
+                if (c.moves.length > MAX_PASTES) c.moves.shift();
+                const src = mv.from && d0().chapters[mv.from];
+                if (src && src.mine) {
+                    fill(src.mine);
+                    if (mv.from !== id) src.mine.gave[id] = (src.mine.gave[id] || 0) + inserted;
+                    // The cut that took it out of its chapter was a move, not a deletion
+                    const back = Math.min(Number(mv.cutChars) || 0, inserted);
+                    if (mv.cut && back > 0) {
+                        src.mine.deleted = Math.max(0, (src.mine.deleted || 0) - back);
+                        const cd = mv.cutDay && src.mine.days[mv.cutDay];
+                        if (cd) cd.deleted = Math.max(0, (cd.deleted || 0) - back);
+                    }
+                    if (mv.from !== id) scheduleCloud(mv.from);
+                }
+            } else if (inserted > 0) {
                 c[source] += inserted;
                 if (source === 'typed') day.typed += inserted; else day.pasted += inserted;
                 if (source !== 'typed') {
@@ -324,11 +374,106 @@
             if (d.chapters[id]) { delete d.chapters[id]; saveNow(); }
         },
 
+        // Today's key for a chapter's daily figures (write.js notes it when
+        // text is cut, so a later move can take the cut back off that day)
+        dayKey(t) { return dayKey(t || Date.now()); },
+
+        // The chapter that received most of the text moved out of this one,
+        // if it's still in the project (existingIds). Used when a chapter is
+        // deleted: its record goes with its text rather than disappearing.
+        foldTargetFor(id, existingIds) {
+            const d = load(), rec = d.chapters[id];
+            if (!rec) return null;
+            const have = new Set(existingIds || []);
+            const gave = {};
+            [rec.mine, ...Object.values(rec.others || {})].filter(Boolean).forEach(c =>
+                Object.entries(c.gave && typeof c.gave === 'object' ? c.gave : {}).forEach(([k, v]) => {
+                    if (k !== id && have.has(k)) gave[k] = (gave[k] || 0) + (Number(v) || 0);
+                }));
+            let best = null;
+            Object.keys(gave).forEach(k => { if (gave[k] > 0 && (!best || gave[k] > gave[best])) best = k; });
+            return best;
+        },
+
+        // Fold one chapter's Writing Record into another's (merging chapters,
+        // or deleting one whose text was moved elsewhere). Every device's
+        // figures for `fromId` are added to this device's figures for `toId`,
+        // so nothing is counted twice and nothing is lost: typed stays typed,
+        // pasted stays pasted, and its untracked text stays untracked. The
+        // cloud copy of `fromId` is then emptied and marked, so it is never
+        // counted again. Never throws: the writing itself is never held up.
+        async foldInto(fromId, toId, projectId, toText, opts) {
+            try {
+                const d = load();
+                // The receiving chapter's record is made now, before the page
+                // redraws, so the folded chapter's text is never taken as its
+                // untracked text
+                ensure(toId, projectId, toText || '');
+                let src = d.chapters[fromId];
+                // Bring in the latest cloud copy of the chapter being folded in
+                let doc = null;
+                if (window.pullEvidenceChapter) {
+                    try { doc = await window.pullEvidenceChapter(fromId); } catch (e) { doc = null; }
+                }
+                if (doc && doc.foldedInto) doc = null;          // already folded elsewhere
+                if (!src && doc) {
+                    src = { projectId, startedAt: doc.startedAt || Date.now(),
+                            baselineChars: doc.baselineChars || 0, baselineWords: doc.baselineWords || 0,
+                            mine: emptyCounters(), others: {}, restore: true };
+                }
+                if (!src) return false;                         // nothing recorded for it
+                if (src.restore) restoreFrom(src, doc, d.device);
+                const others = doc && doc.devices
+                    ? Object.fromEntries(Object.entries(doc.devices).filter(([k]) => k !== d.device))
+                    : (src.others || {});
+                let all = fill(JSON.parse(JSON.stringify(src.mine || emptyCounters())));
+                Object.values(others).forEach(c => { if (c && typeof c === 'object') all = addCounters(all, c); });
+                all.gave = {};                                  // only needed to find a fold target
+                const dst = ensure(toId, projectId, toText || '');
+                dst.mine = addCounters(dst.mine, all);
+                dst.mine.folded = Array.from(new Set([...dst.mine.folded, fromId, ...(all.folded || [])]));
+                dst.mine.foldedBaselineChars += Number(src.baselineChars) || 0;
+                dst.mine.foldedBaselineWords += Number(src.baselineWords) || 0;
+                if (src.sprint) dst.sprint = true;
+                // Moves into this chapter from the folded one are now within it
+                delete d.chapters[fromId];
+                saveNow();
+                if (window.clearEvidenceChapter) {
+                    try {
+                        await window.clearEvidenceChapter(fromId, { projectId, foldedInto: toId,
+                            chapterMerged: !!(opts && opts.merged), foldedAt: Date.now() });
+                    } catch (e) { console.warn('Writing Record: folded chapter not cleared in the cloud yet', e); }
+                }
+                if (window.pushEvidenceToCloud) setTimeout(() => pushChapter(toId), 1500);
+                return true;
+            } catch (e) {
+                console.warn('Writing Record fold:', e);
+                return false;
+            }
+        },
+
+        // A chapter brought back from RECENTLY DELETED after being merged or
+        // folded into another: its old figures already count there, so it
+        // starts a fresh record (its text untracked), and its cloud copy loses
+        // the merged mark so other devices don't remove it again.
+        unfold(id, projectId) {
+            const d = load();
+            delete d.chapters[id];
+            saveNow();
+            if (window.clearEvidenceChapter) {
+                window.clearEvidenceChapter(id, { projectId }).catch(e => console.warn('Writing Record unfold:', e));
+            }
+        },
+
         // Merge records pulled from the cloud: other devices' figures are
         // replaced by the cloud copy; this device's own figures stay local.
         mergeFromCloud(docs) {
             const d = load();
             (docs || []).forEach(doc => {
+                if (doc.foldedInto) {                 // folded into another chapter (merge)
+                    if (d.chapters[doc.id]) delete d.chapters[doc.id];
+                    return;
+                }
                 const devices = doc.devices || {};
                 let rec = d.chapters[doc.id];
                 if (!rec) {
@@ -357,10 +502,13 @@
             const rec = d.chapters[id];
             if (!rec) return null;
             const all = [rec.mine, ...Object.values(rec.others || {})].filter(Boolean);
-            const sum = { typed: 0, pasted: 0, dropped: 0, imported: 0, deleted: 0, pastes: [], earlierPastes: 0, earlierPastedChars: 0, days: {} };
+            const sum = { typed: 0, pasted: 0, dropped: 0, imported: 0, deleted: 0, pastes: [], earlierPastes: 0, earlierPastedChars: 0, days: {},
+                          moved: 0, moves: [], folded: [], foldedBaselineWords: 0 };
             all.forEach(c => {
-                ['typed', 'pasted', 'dropped', 'imported', 'deleted', 'earlierPastes', 'earlierPastedChars'].forEach(k => sum[k] += c[k] || 0);
+                ['typed', 'pasted', 'dropped', 'imported', 'deleted', 'earlierPastes', 'earlierPastedChars', 'moved', 'foldedBaselineWords'].forEach(k => sum[k] += Number(c[k]) || 0);
                 (c.pastes || []).forEach(p => sum.pastes.push(p));
+                (Array.isArray(c.moves) ? c.moves : []).forEach(m => sum.moves.push(m));
+                (Array.isArray(c.folded) ? c.folded : []).forEach(f => { if (!sum.folded.includes(f)) sum.folded.push(f); });
                 Object.entries(c.days || {}).forEach(([k, v]) => {
                     const t = sum.days[k] || (sum.days[k] = { typed: 0, pasted: 0, deleted: 0, min: 0, words: 0 });
                     t.typed += v.typed || 0; t.pasted += v.pasted || 0; t.deleted += v.deleted || 0;
@@ -368,6 +516,7 @@
                 });
             });
             sum.pastes.sort((a, b) => a.t - b.t);
+            sum.moves.sort((a, b) => a.t - b.t);
             return { startedAt: rec.startedAt, baselineChars: rec.baselineChars, baselineWords: rec.baselineWords,
                      sprint: !!rec.sprint, devices: all.length, ...sum };
         },
