@@ -1996,6 +1996,15 @@ window.pushEvidenceToCloud = async function(chapterId, meta, deviceId, counters)
     } catch (err) { console.warn('Writing Record push error:', err); }
 };
 
+// A chapter whose record was folded into another (chapters merged, or a
+// chapter deleted after its text was moved): its figures now live in that
+// chapter's record, so this copy is emptied (never counted twice) and marked.
+window.clearEvidenceChapter = async function(chapterId, meta) {
+    if (!currentUser) return;
+    await setDoc(doc(db, 'users', currentUser.uid, 'evidence', chapterId),
+        { ...meta, devices: {}, updatedAt: Date.now() });
+};
+
 // One chapter's cloud record: its data, null if there is none, or undefined
 // when signed out. Throws if the cloud couldn't be read.
 window.pullEvidenceChapter = async function(chapterId) {

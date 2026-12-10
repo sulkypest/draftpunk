@@ -118,17 +118,23 @@
     // All devices' figures for one chapter (as DPEvidence.summarise does)
     function summarise(doc) {
         const devs = Object.values((doc && doc.devices) || {}).filter(d => d && typeof d === 'object');
-        const sum = { typed: 0, pasted: 0, dropped: 0, imported: 0, deleted: 0, earlierPastes: 0, earlierPastedChars: 0, pastes: [], days: {} };
+        const sum = { typed: 0, pasted: 0, dropped: 0, imported: 0, deleted: 0, earlierPastes: 0, earlierPastedChars: 0, pastes: [], days: {},
+                      moved: 0, moves: [], folded: [], foldedBaselineWords: 0 };
         devs.forEach(c => {
             COUNTERS.forEach(k => sum[k] += n(c[k]));
             (Array.isArray(c.pastes) ? c.pastes : []).forEach(p => { if (p && typeof p === 'object') sum.pastes.push(p); });
+            // Moving the writer's own text (Dec 2026): not typed or pasted again
+            sum.moved += n(c.moved);
+            sum.foldedBaselineWords += n(c.foldedBaselineWords);
+            (Array.isArray(c.moves) ? c.moves : []).forEach(m => { if (m && typeof m === 'object') sum.moves.push(m); });
+            (Array.isArray(c.folded) ? c.folded : []).forEach(f => { if (typeof f === 'string' && !sum.folded.includes(f)) sum.folded.push(f); });
             Object.entries(c.days && typeof c.days === 'object' ? c.days : {}).forEach(([k, v]) => {
                 if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || !v) return;
                 const t = sum.days[k] || (sum.days[k] = { typed: 0, pasted: 0, deleted: 0, min: 0, words: 0 });
                 t.typed += n(v.typed); t.pasted += n(v.pasted); t.deleted += n(v.deleted); t.min += n(v.min); t.words += z(v.words);
             });
         });
-        return { startedAt: n(doc && doc.startedAt), baselineWords: n(doc && doc.baselineWords), ...sum };
+        return { startedAt: n(doc && doc.startedAt), baselineWords: n(doc && doc.baselineWords) + sum.foldedBaselineWords, ...sum };
     }
 
     // chapters: cloud chapter documents ({ id, title, order, content })
@@ -139,11 +145,13 @@
         const list = (chapters || []).slice().sort((a, b) => z(a.order) - z(b.order));
         const snap = {
             v: 2, title: String(title || 'UNTITLED PROJECT').slice(0, 200), author: String(author || '').slice(0, 100),
-            generatedAt: now, chapters: [], days: {}, pastes: [],
-            totals: { typed: 0, pasted: 0, dropped: 0, imported: 0, deleted: 0, untrackedWords: 0, words: 0, earlierPastes: 0, earlierPastedChars: 0 },
+            generatedAt: now, chapters: [], days: {}, pastes: [], moves: [],
+            totals: { typed: 0, pasted: 0, dropped: 0, imported: 0, deleted: 0, untrackedWords: 0, words: 0, earlierPastes: 0, earlierPastedChars: 0, moved: 0 },
             startedAt: 0
         };
         const texts = [];
+        const titleOf = {};
+        list.forEach(ch => { titleOf[ch.id] = String(ch.title || 'Untitled').slice(0, 200); });
         list.forEach(ch => {
             const words = countWordsHtml(ch.content);
             texts.push(htmlToText(ch.content));
@@ -168,12 +176,24 @@
                 if (s.startedAt && (!snap.startedAt || s.startedAt < snap.startedAt)) snap.startedAt = s.startedAt;
                 s.pastes.forEach(p => snap.pastes.push({ t: n(p.t), c: n(p.c), w: n(p.w), k: ['pasted', 'dropped', 'imported'].includes(p.k) ? p.k : 'pasted',
                                                          ch: chTitle, note: p.note === 'Word Runner sprint' ? p.note : '' }));
+                T.moved += s.moved;
+                // Where moved text came from: this chapter (or one merged into
+                // it), another chapter in this record, or one that isn't
+                s.moves.forEach(m => {
+                    const from = String(m.from || '');
+                    const within = from === ch.id || s.folded.includes(from);
+                    snap.moves.push({ t: n(m.t), c: n(m.c), w: n(m.w), ch: chTitle,
+                                      from: from === ch.id ? 'within' : within ? 'folded' : (titleOf[from] ? 'chapter' : 'outside'),
+                                      fromTitle: !within && titleOf[from] ? titleOf[from] : '' });
+                });
                 Object.entries(s.days).forEach(([k, v]) => {
                     const d = snap.days[k] || (snap.days[k] = { typed: 0, pasted: 0, deleted: 0, min: 0, words: 0 });
                     d.typed += v.typed; d.pasted += v.pasted; d.deleted += v.deleted; d.min += v.min; d.words += v.words;
                 });
             }
         });
+        snap.moves.sort((a, b) => a.t - b.t);
+        if (snap.moves.length > PASTE_CAP) snap.moves.splice(0, snap.moves.length - PASTE_CAP);
         snap.pastes.sort((a, b) => a.t - b.t);
         if (snap.pastes.length > PASTE_CAP) {
             const old = snap.pastes.splice(0, snap.pastes.length - PASTE_CAP);

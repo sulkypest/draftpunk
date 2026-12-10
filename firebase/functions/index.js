@@ -564,7 +564,10 @@ exports.issueWritingRecord = onCall({ enforceAppCheck: true }, async request => 
         issuedBy: 'draft-punk', issuedAt: now,
         fingerprint: recordCore.fingerprint(text, crypto.randomBytes(6).toString('hex'))
     };
-    // Stay within the document size limit: list fewer pastes individually
+    // Stay within the document size limit: list fewer moves, then fewer pastes, individually
+    while (Buffer.byteLength(JSON.stringify(share)) > SHARE_MAX_BYTES && share.moves && share.moves.length) {
+        share.moves.splice(0, Math.ceil(share.moves.length / 2));
+    }
     while (Buffer.byteLength(JSON.stringify(share)) > SHARE_MAX_BYTES && share.pastes.length) {
         const old = share.pastes.splice(0, Math.ceil(share.pastes.length / 2));
         share.totals.earlierPastes += old.length;

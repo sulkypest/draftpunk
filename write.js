@@ -45,12 +45,21 @@ function init() {
     const list = document.getElementById('writeChapterList');
     if (list) {
         list.addEventListener('paste', function(e) {
-            if (!e.target.classList.contains('write-area')) return;
+            // The paste lands in a paragraph inside the chapter far more often
+            // than on the chapter box itself (Dec 2026 fix: those pastes used
+            // to skip this handler and keep their formatting)
+            const ed = e.target && e.target.closest && e.target.closest('.write-area');
+            if (!ed) return;
             e.preventDefault();
             const text = (e.clipboardData || window.clipboardData).getData('text/plain');
-            if (window.DPEvidence) window.DPEvidence.notePaste(e.target.id.replace('cheditor_', ''), text);
+            const id   = ed.id.replace('cheditor_', '');
+            const clip = findMoveClip(text);
+            if (clip) { pasteMovedText(id, text, clip); return; }
+            if (window.DPEvidence) window.DPEvidence.notePaste(id, text);
             document.execCommand('insertText', false, text);
         }, true);
+        list.addEventListener('copy', e => noteMoveClip(e, false), true);
+        list.addEventListener('cut',  e => noteMoveClip(e, true),  true);
         list.addEventListener('beforeinput', onEditorBeforeInput, true);
     }
 }
@@ -248,7 +257,19 @@ window.deleteChapter = function(id) {
         }
     }
     if (window.deleteWritingChapterFromCloud) window.deleteWritingChapterFromCloud(id);
-    if (window.DPEvidence) window.DPEvidence.removeChapter(id);
+    if (window.DPEvidence) {
+        // If text was moved out of this chapter, its Writing Record goes with
+        // that text (to the chapter that received most of it) rather than
+        // disappearing, so where the text first came from stays on record.
+        const target = window.DPEvidence.foldTargetFor && window.DPEvidence.foldTargetFor(id, writingData.chapters.map(c => c.id));
+        const tch = target && writingData.chapters.find(c => c.id === target);
+        if (tch) {
+            const tmp = document.createElement('div'); tmp.innerHTML = tch.content || '';
+            window.DPEvidence.foldInto(id, target, activeProjectId, tmp.textContent || '');
+        } else {
+            window.DPEvidence.removeChapter(id);
+        }
+    }
     renderAll();
     updateFooter();
 };
@@ -280,6 +301,276 @@ window.promptMoveChapter = function(id) {
     writingData.chapters.forEach((c, i) => c.order = i);
     saveMeta();
     renderAll();
+};
+
+// ── Moving your own text (Dec 2026) ──────────────────────────────────────────
+// Text cut or copied from a chapter and pasted into a chapter of the same
+// project is the writer's own text moving, not new writing and not a paste:
+//   • Writing Record: logged as a move, not as typed or pasted (it was
+//     counted once, where it first arrived), and a cut that became a move is
+//     not counted as deleted.
+//   • Tracker: words already on the tracker stay counted, so moving them
+//     never offers them again; words not yet added stay waiting to be added.
+// Recognising a move: when text is cut or copied in a chapter, a fingerprint
+// of it (never the text) is kept for this browser tab. A paste whose text
+// has the same fingerprint is a move. Anything else is a paste, as before.
+const MOVE_CLIPS_KEY = 'dpMoveClips';
+const MOVE_CLIPS_MAX = 20;
+const moveClipSteps  = {};      // clip id -> the cut's undo step (this page only)
+
+function moveFingerprint(text) {
+    const t = String(text || '').replace(/\s+/g, '');
+    let h = 0x811c9dc5;
+    for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return t.length ? t.length + ':' + h.toString(36) : '';
+}
+function readMoveClips() {
+    try { const a = JSON.parse(sessionStorage.getItem(MOVE_CLIPS_KEY) || '[]'); return Array.isArray(a) ? a : []; }
+    catch (e) { return []; }
+}
+function writeMoveClips(list) {
+    try { sessionStorage.setItem(MOVE_CLIPS_KEY, JSON.stringify(list.slice(-MOVE_CLIPS_MAX))); } catch (e) { /* not essential */ }
+}
+function countTextWords(text) {
+    return window.DPWordCount ? window.DPWordCount.countWordsText(text) : 0;
+}
+
+// Copy or cut inside a chapter: remember what was taken, and from where
+function noteMoveClip(e, isCut) {
+    try {
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount || sel.isCollapsed) return;
+        const ed = e.target && e.target.closest && e.target.closest('.write-area');
+        const r  = sel.getRangeAt(0);
+        if (!ed || !ed.contains(r.startContainer) || !ed.contains(r.endContainer)) return;
+        const text = sel.toString();
+        const fp = moveFingerprint(text);
+        if (!fp) return;
+        const from = ed.id.replace('cheditor_', '');
+        const ch = writingData.chapters.find(c => c.id === from);
+        if (!ch) return;
+        const words = countTextWords(text);
+        // Words leaving a chapter that were already on the tracker. By the
+        // ledger's rule (a chapter's first syncedWords words are the counted
+        // ones) a cut takes its chapter's not-yet-added words first.
+        const waiting = Math.max(0, (ch.wordCount || 0) - (ch.syncedWords || 0));
+        const counted = isCut ? words - Math.min(words, waiting) : words;
+        const clip = { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+                       fp, words, counted, from, pid: activeProjectId, cut: !!isCut,
+                       cutChars: isCut ? text.length : 0,
+                       cutDay: isCut && window.DPEvidence && window.DPEvidence.dayKey ? window.DPEvidence.dayKey() : '',
+                       t: Date.now() };
+        writeMoveClips([...readMoveClips().filter(c => c.fp !== fp), clip]);
+        if (isCut) {
+            // The cut becomes its own undo step once the browser applies it
+            setTimeout(() => {
+                const h = undoHistories[from];
+                if (h) moveClipSteps[clip.id] = { chapter: from, step: h.stack[h.index] };
+            }, 0);
+        }
+    } catch (err) { console.warn('Move tracking:', err); }
+}
+
+function findMoveClip(text) {
+    const fp = moveFingerprint(text);
+    if (!fp) return null;
+    const list = readMoveClips();
+    for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].fp === fp && list[i].pid === activeProjectId) return list[i];
+    }
+    return null;
+}
+
+function pasteMovedText(id, text, clip) {
+    const editor = document.getElementById('cheditor_' + id);
+    const h = undoHistories[id];
+    if (h) h.pendingBoundary = true;               // the move is its own undo step
+    if (window.DPEvidence) window.DPEvidence.notePaste(id, text, 'moved',
+        { from: clip.from, cut: clip.cut, cutChars: clip.cutChars, cutDay: clip.cutDay });
+    const before = editor ? editor.innerHTML : null;
+    const chBefore = writingData.chapters.find(c => c.id === id);
+    const wcBefore = chBefore ? (chBefore.wordCount || 0) : 0;
+    document.execCommand('insertText', false, text);
+    if (!editor || editor.innerHTML === before) return;
+
+    const ch  = writingData.chapters.find(c => c.id === id);
+    const src = clip.cut ? writingData.chapters.find(c => c.id === clip.from) : null;
+    if (!ch) return;
+    // Never more than the words the chapter actually gained (pasting
+    // against a word can join two words into one, or replace a selection)
+    const counted = Math.min(clip.counted, Math.max(0, (ch.wordCount || 0) - wcBefore));
+    clip = { ...clip, counted };
+    // Counted words come with the text: the receiving chapter gains them and
+    // (for a cut) the chapter they left gives them up, so the total of
+    // counted words is unchanged and nothing is offered twice.
+    const entry = { a: id, src: src ? src.id : null, counted: clip.counted, lowered: 0, applied: true };
+    ch.syncedWords = (ch.syncedWords || 0) + clip.counted;
+    if (src) {
+        entry.lowered = Math.min(clip.counted, src.syncedWords || 0);
+        src.syncedWords = (src.syncedWords || 0) - entry.lowered;
+        const cs = moveClipSteps[clip.id];
+        if (cs && cs.chapter === src.id && cs.step) cs.step.ledgerCut = entry;
+    }
+    const hh = undoHistories[id];
+    if (hh) hh.stack[hh.index].ledgerPaste = entry;
+
+    // A cut can only be moved once: pasting it again is a copy
+    writeMoveClips(readMoveClips().map(c => c.id === clip.id ? { ...c, cut: false, counted: c.words, cutChars: 0 } : c));
+    delete moveClipSteps[clip.id];
+
+    saveMeta();
+    updateFooter();
+    scheduleCloudSave(ch);
+    if (src && src !== ch) scheduleCloudSave(src);
+}
+
+// Undo/redo across a move keeps the counted words straight: never counted
+// twice (an undo can only ever leave a chapter's counted figure higher).
+function applyMoveLedgerOnHistory(id, fromIndex, toIndex) {
+    const h = undoHistories[id];
+    if (!h) return;
+    const find = cid => writingData.chapters.find(c => c.id === cid);
+    if (toIndex < fromIndex) {                      // undo: leaving stack[fromIndex]
+        const step = h.stack[fromIndex];
+        const p = step && step.ledgerPaste;
+        if (p && p.applied) {
+            const a = find(p.a); if (a) a.syncedWords = Math.max(0, (a.syncedWords || 0) - p.counted);
+            const sc = p.src && find(p.src); if (sc && p.lowered) sc.syncedWords = (sc.syncedWords || 0) + p.lowered;
+            p.lowered = 0; p.applied = false;
+            if (sc && sc.id !== id) scheduleCloudSave(sc);
+        }
+        const c = step && step.ledgerCut;
+        if (c && c.lowered) {                       // the moved text comes back here as well
+            const sc = find(id); if (sc) sc.syncedWords = (sc.syncedWords || 0) + c.lowered;
+            c.lowered = 0;
+        }
+    } else {                                        // redo: entering stack[toIndex]
+        const step = h.stack[toIndex];
+        const p = step && step.ledgerPaste;
+        if (p && !p.applied) {
+            const a = find(p.a); if (a) a.syncedWords = (a.syncedWords || 0) + p.counted;
+            p.applied = true;
+        }
+    }
+}
+
+// ── Merge two chapters ───────────────────────────────────────────────────────
+// Adds the next chapter's text to the end of this one, as a new paragraph,
+// and removes the next chapter. Nothing is retyped and nothing is counted
+// twice: the counted words and the Writing Record of both chapters carry
+// over. Before anything changes, this chapter's text is saved as a named
+// version and the next chapter is kept in RECENTLY DELETED. For signed-in
+// writers the merged chapter must reach the cloud before the other chapter
+// is removed there; if it can't, nothing is changed.
+function joinChapterHtml(a, b) {
+    a = a || ''; b = b || '';
+    if (!a.trim()) return b;
+    if (!b.trim()) return a;
+    // Anything at the start of the second chapter that isn't already in its
+    // own paragraph goes into one, so the two texts never run together
+    const box = document.createElement('div');
+    box.innerHTML = b;
+    const BLOCK = /^(P|DIV|H2|H3)$/;
+    const lead = [];
+    for (const n of Array.from(box.childNodes)) {
+        if (n.nodeType === 1 && BLOCK.test(n.tagName)) break;
+        lead.push(n);
+    }
+    if (lead.length) {
+        const wrap = document.createElement('div');
+        box.insertBefore(wrap, lead[0]);
+        lead.forEach(n => wrap.appendChild(n));
+        if (wrap.lastChild && wrap.lastChild.nodeName === 'BR' && wrap.childNodes.length > 1) wrap.lastChild.remove();
+    }
+    // Likewise text at the end of the first chapter outside any paragraph
+    const abox = document.createElement('div');
+    abox.innerHTML = a;
+    const last = abox.lastChild;
+    if (last && !(last.nodeType === 1 && BLOCK.test(last.tagName))) {
+        const tail = [];
+        for (let n = abox.lastChild; n && !(n.nodeType === 1 && BLOCK.test(n.tagName)); n = n.previousSibling) tail.unshift(n);
+        const wrap = document.createElement('div');
+        abox.insertBefore(wrap, tail[0]);
+        tail.forEach(n => wrap.appendChild(n));
+    }
+    return abox.innerHTML + box.innerHTML;
+}
+
+window.mergeWithNext = async function(id) {
+    const idx = writingData.chapters.findIndex(c => c.id === id);
+    const a = writingData.chapters[idx], b = writingData.chapters[idx + 1];
+    if (!a || !b) return;
+    const signedIn = !!(window.pushWritingChapterToCloud && localStorage.getItem('dpUserId'));
+    if (signedIn && !navigator.onLine) {
+        alert('Merging chapters needs a connection, so your other devices get the merged chapter too. Nothing has been changed. Try again when you\'re online.');
+        return;
+    }
+    if (!confirm(`Merge "${b.title}" into "${a.title}"?\n\n` +
+        `"${b.title}" will be added to the end of "${a.title}" as a new paragraph, and "${b.title}" will be removed.\n\n` +
+        `Your words stay counted, nothing is added to your tracker twice, and the Writing Record of both chapters carries over.\n\n` +
+        `"${a.title}" as it is now is kept in its HISTORY, and "${b.title}" in RECENTLY DELETED.`)) return;
+    if (!window.DPVersions) { alert('Sorry — a copy couldn\'t be kept first, so nothing was changed.'); return; }
+
+    // Keep both as they are now, and make sure they were kept
+    let va = null, vb = null;
+    try {
+        va = await window.DPVersions.saveNamed(a.id, a.content || '', `Before "${b.title}" was merged in`);
+        vb = await window.DPVersions.saveDeleted(b.id, b.content || '', activeProjectId, b.title);
+    } catch (e) { console.warn('Merge: versions not saved', e); }
+    if (!va || !va.stored || !vb || !vb.stored) {
+        alert('Sorry — a copy of the chapters couldn\'t be kept first, so nothing was changed.');
+        return;
+    }
+    // The chapters as they are now (the editors save on every change)
+    const cur = writingData.chapters.findIndex(c => c.id === id);
+    if (cur < 0 || writingData.chapters[cur + 1] !== b) { alert('The chapters changed while merging. Nothing was changed — please try again.'); return; }
+
+    const prevA = { content: a.content, wordCount: a.wordCount, syncedWords: a.syncedWords, updatedAt: a.updatedAt };
+    const prevList = writingData.chapters.slice();
+    const prevOrders = prevList.map(c => c.order);
+    const tmp = document.createElement('div'); tmp.innerHTML = prevA.content || '';
+    const textOfA = tmp.textContent || '';
+
+    a.content     = sanitizeHtml(joinChapterHtml(a.content, b.content));
+    a.wordCount   = countWords(a.content);
+    a.syncedWords = (a.syncedWords || 0) + (b.syncedWords || 0);
+    a.updatedAt   = Date.now();
+    writingData.chapters = writingData.chapters.filter(c => c !== b);
+    writingData.chapters.forEach((c, i) => c.order = i);
+
+    const undo = () => {
+        Object.assign(a, prevA);
+        writingData.chapters = prevList;
+        prevList.forEach((c, i) => c.order = prevOrders[i]);
+        saveMeta();
+    };
+    if (!saveMeta()) { undo(); alert('Sorry — this device is out of space, so nothing was changed.'); return; }
+    if (signedIn) {
+        try {
+            await window.pushWritingChapterToCloud(chapterForCloud(a));
+        } catch (e) {
+            undo();
+            alert('Sorry — Draft Punk couldn\'t reach the cloud, so nothing was changed. Try again in a moment.');
+            return;
+        }
+        // Later chapters moved up one place
+        writingData.chapters.slice(cur + 1).forEach(c => pushChapter(c));
+        if (window.deleteWritingChapterFromCloud) window.deleteWritingChapterFromCloud(b.id);
+    }
+    // Writing Record: b's figures join a's (the record for a is made now,
+    // before the page redraws, so b's text is never taken as a's untracked text)
+    if (window.DPEvidence && window.DPEvidence.foldInto) {
+        window.DPEvidence.foldInto(b.id, a.id, activeProjectId, textOfA, { merged: true });
+    }
+    renderAll();
+    updateFooter();
+    if (window.DPVersions && window.DPVersions.resync) {
+        const ed = document.getElementById('cheditor_' + a.id);
+        if (ed) window.DPVersions.resync(a.id, ed.innerHTML);
+    }
+    const el = document.getElementById('chap_' + a.id);
+    if (el) { el.classList.add('open'); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    showWriteToast(null, '✓ CHAPTERS MERGED', `"${b.title}" ADDED TO THE END OF "${a.title}"`.toUpperCase());
 };
 
 // ── Counted-words ledger ──────────────────────────────────────────────────────
@@ -736,6 +1027,7 @@ function restoreHistoryStep(id, newIndex, caretOffset) {
     const h      = undoHistories[id];
     const editor = document.getElementById('cheditor_' + id);
     if (!h || !editor) return;
+    try { applyMoveLedgerOnHistory(id, h.index, newIndex); } catch (e) { console.warn('Move ledger:', e); }
     h.index     = newIndex;
     h.forceNext = true;                          // next keystroke starts a fresh step
     editor.innerHTML = h.stack[newIndex].html;
@@ -925,9 +1217,10 @@ window.syncAndSave = function() {
     syncChaptersToTracker(writingData.chapters.map(c => c.id));
 };
 
-// ── Chapter options menu (phones) ────────────────────────────────────────────
-// On narrow screens the header's small buttons fold into one ⋯ menu, so the
-// title has room and Delete sits apart from the move controls.
+// ── Chapter options menu ─────────────────────────────────────────────────────
+// On narrow screens the header's small buttons fold into this ⋯ menu, so the
+// title has room and Delete sits apart from the move controls. On wider
+// screens it sits beside them and holds the less frequent options (merge).
 window.openChapterMenu = function(id, btn) {
     closeChapterMenu();
     const idx = writingData.chapters.findIndex(c => c.id === id);
@@ -946,6 +1239,7 @@ window.openChapterMenu = function(id, btn) {
         item('↑ MOVE UP', `moveChapter('${id}', -1)`, { disabled: idx === 0 }) +
         item('↓ MOVE DOWN', `moveChapter('${id}', 1)`, { disabled: idx === last }) +
         item('# MOVE TO POSITION…', `promptMoveChapter('${id}')`, { disabled: last === 0 }) +
+        item('⤓ MERGE WITH NEXT CHAPTER', `mergeWithNext('${id}')`, { disabled: idx === last }) +
         '<div class="ch-menu-sep"></div>' +
         item('✕ DELETE CHAPTER', `deleteChapter('${id}')`, { danger: true });
     document.body.appendChild(m);
@@ -1024,6 +1318,8 @@ window.restoreDeletedChapter = function(i) {
         updatedAt:   Date.now()
     };
     writingData.chapters.push(ch);
+    // A chapter that was merged or folded into another starts a fresh record
+    if (window.DPEvidence && window.DPEvidence.unfold) window.DPEvidence.unfold(ch.id, activeProjectId);
     const dpData = JSON.parse(localStorage.getItem('draftPunkData') || '{}');
     const proj   = dpData.projects && dpData.projects[activeProjectId];
     if (proj) {
@@ -1416,13 +1712,38 @@ window.addEventListener('beforeunload', () => {
 
 // On sign-in: combine this device's chapters with the cloud's, chapter by chapter
 document.addEventListener('dpAuthChanged', async function(e) {
+    let evidenceDocs = null;
     if (e.detail.user && window.pullEvidenceFromCloud && window.DPEvidence) {
-        window.pullEvidenceFromCloud(activeProjectId)
-            .then(docs => { if (docs) window.DPEvidence.mergeFromCloud(docs); })
-            .catch(err => console.warn('Writing Record pull failed:', err));
+        try {
+            evidenceDocs = await window.pullEvidenceFromCloud(activeProjectId);
+            if (evidenceDocs) window.DPEvidence.mergeFromCloud(evidenceDocs);
+        } catch (err) { console.warn('Writing Record pull failed:', err); }
     }
     if (!e.detail.user || !window.pullWritingFromCloud) return;
-    const cloudChapters = await window.pullWritingFromCloud(activeProjectId);
+    let cloudChapters = await window.pullWritingFromCloud(activeProjectId);
+    // Chapters merged into another on a different device: their text is in
+    // that chapter now, so a copy still here (or a leftover cloud copy) is
+    // not brought back as a duplicate. A copy changed after the merge is
+    // kept. Anything removed here is kept in RECENTLY DELETED first.
+    if (cloudChapters && evidenceDocs && window.DPChapterMerge.mergedAway) {
+        const gone = window.DPChapterMerge.mergedAway(writingData.chapters, cloudChapters, evidenceDocs);
+        if (gone.size) {
+            if (window.DPVersions) {
+                await Promise.all(writingData.chapters.filter(c => gone.has(c.id)).map(c =>
+                    window.DPVersions.saveDeleted(c.id, c.content || '', activeProjectId, c.title)
+                        .catch(err => console.warn('Merged chapter copy not kept:', err))));
+            }
+            cloudChapters.filter(c => gone.has(c.id)).forEach(c => {
+                if (window.deleteWritingChapterFromCloud) window.deleteWritingChapterFromCloud(c.id);
+            });
+            cloudChapters = cloudChapters.filter(c => !gone.has(c.id));
+            writingData.chapters = writingData.chapters.filter(c => !gone.has(c.id));
+            writingData.chapters.forEach((c, i) => c.order = i);
+            saveMeta();
+            renderAll();
+            updateFooter();
+        }
+    }
     if (!cloudChapters) {
         if (sprintAppendsWaiting()) {
             const st = document.getElementById('writeSaveStatus');
