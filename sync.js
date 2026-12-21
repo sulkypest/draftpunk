@@ -1729,6 +1729,19 @@ async function showAccountOverlay() {
 }
 window.showAccountOverlay = showAccountOverlay;
 
+// ── One-project limit for new writers ─────────────────────────────────────────
+// Anyone already using Draft Punk at this moment can add projects as they
+// always could: an account made before it, or (with or without an account) a
+// project started before it. Nothing of anyone's is ever removed by the limit.
+// When in doubt (no dates, slow or offline sign-in) the writer isn't limited.
+const PROJECT_LIMIT_FROM = Date.parse('2026-12-21T18:43:00Z');
+window.dpProjectLimitApplies = function() {
+    const projects = Object.values(((readLocalData().draftPunkData) || {}).projects || {});
+    if (projects.some(p => p && !(Number(p.createdAt) >= PROJECT_LIMIT_FROM))) return false;
+    if (currentUser) return Date.parse(currentUser.metadata && currentUser.metadata.creationTime) >= PROJECT_LIMIT_FROM;
+    return !localStorage.getItem('dpUserId');
+};
+
 // ── Delete one project (start-over.js) ─────────────────────────────
 // Combine with the cloud first, so the backup and the erase both see everything.
 window.dpSyncBeforeErase = async function() {

@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HELP &amp; FAQS — DRAFT PUNK</title>
+    <meta name="description" content="Answers to common questions about Draft Punk, the novel-drafting app that turns writing into a game.">
+    <link rel="icon" href="DRAFTPUNK.png" type="image/png">
+    <link rel="stylesheet" href="style.css?v=20261210a">
+    <!-- A plain page: it doesn't load the app, so it never reads or changes anyone's writing.
+         Six of these answers also appear on the landing page (index.html, #lpFaq): keep them in step. -->
+    <style>
+        .faq h2 { font-size: 1rem; letter-spacing: 2px; margin: 36px 0 8px; text-align: left; text-transform: uppercase; }
+        .faq details { border-bottom: 1px solid var(--border); scroll-margin-top: 80px; }
+        .faq summary { cursor: pointer; padding: 14px 0; font-size: 1rem; font-weight: 700; line-height: 1.4; }
+        .faq summary:focus-visible { outline: 2px solid var(--neon); outline-offset: 2px; }
+        .faq details > div { padding: 0 0 12px 18px; font-family: Literata, Georgia, serif; font-size: 1.0625rem; line-height: 1.6; max-width: 36em; }
+        .faq details p { margin: 0 0 12px; }
+        .faq a { color: var(--text); }
+        .faq-foot { margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 12px 20px; font-size: 0.75rem; letter-spacing: 1px; }
+    </style>
+    <script src="sentry.js?v=20261123g"></script>
+</head>
+<body class="sb-ready">
+    <nav class="app-nav">
+        <div class="nav-dropdown">
+            <button class="nav-dropdown-btn" onclick="this.nextElementSibling.classList.toggle('open')">DRAFT PUNK ▾</button>
+            <div class="nav-dropdown-menu">
+                <a href="index.html" class="nav-dropdown-item">BACK TO APP</a>
+                <a href="about.html" class="nav-dropdown-item">ABOUT DRAFT PUNK</a>
+                <a href="faq.html" class="nav-dropdown-item" style="color:var(--neon);">HELP &amp; FAQS</a>
+                <a href="privacy.html" class="nav-dropdown-item">PRIVACY POLICY</a>
+                <a href="terms.html" class="nav-dropdown-item">TERMS OF SERVICE</a>
+            </div>
+        </div>
+    </nav>
+
+    <div class="notes-page">
+        <div class="app faq" style="max-width:680px;">
+            <h1>HELP &amp; FAQS</h1>
+            <h2 id="start">Getting started</h2>
+            <details class="" id="what"><summary>What is Draft Punk?</summary><div><p>A writing app for novelists that also works as a game. You draft your chapters in it, and every word moves you along a map with a boss at each of 15 story beats. It keeps your notes, beats and characters alongside the draft.</p></div></details>
+            <details class="" id="free"><summary>Is it free?</summary><div><p>Yes. The full app is free for one project. If there’s demand for additional features, some of them may only be available to premium subscribers.</p></div></details>
+            <details class="" id="projects"><summary>Can I have more than one project?</summary><div><p>Not yet for new writers, but it’s coming soon. If you were already using Draft Punk before the one-project limit came in, you can keep adding projects as before.</p><p>To begin a different book, you’d have to delete the one you have: on the Dashboard, open <b>Edit project</b> and choose <b>Delete this book and start over</b>. That deletes it from Draft Punk for good, with its history, Writing Record, level and buddies, so you’re asked to download a backup first.</p></div></details>
+            <details class="" id="account"><summary>Do I need an account?</summary><div><p>No. You can choose <b>Continue without signing in</b> and start writing. Your work is then kept only in that browser on that device, with no backup, so clearing the browser’s data would delete it.</p><p>With an account, a copy is also kept online and your work follows you between devices. If you start without one, sign in later on the same browser and your work comes with you.</p></div></details>
+            <details class="" id="devices"><summary>Which devices does it work on?</summary><div><p>Any phone, tablet or computer with an up-to-date browser. There’s nothing to install, but you can add it to your home screen and open it like an app.</p></div></details>
+            <details class="" id="import"><summary>Can I bring in a story I’ve already started?</summary><div><p>Yes. At the bottom of the Write page, choose <b>Import story</b>. It reads Word (.docx), RTF, plain text and web page files, and shows you what it found before adding anything. From Google Docs, download your document as Word first.</p></div></details>
+            <h2 id="writing">Your writing</h2>
+            <details class="" id="own"><summary>Who owns what I write?</summary><div><p>You do, all of it. Your writing isn’t sold, used for advertising or used to train AI.</p></div></details>
+            <details class="" id="private"><summary>Can anyone else read my work?</summary><div><p>Other users can’t see your chapters, notes, beats or characters. The exception is a chapter you choose to share, which the friend or group you share it with can read until you stop sharing it.</p></div></details>
+            <details class="" id="saving"><summary>How is my work saved?</summary><div><p>Your chapters save on your device as you type. When you’re signed in, a copy is kept in your account too. The line at the top of the ··· menu shows whether you’re backed up.</p><p><b>Sync and save</b> on the Write page saves everything straight away and adds your new words to your tracker.</p></div></details>
+            <details class="" id="offline"><summary>Can I write offline?</summary><div><p>Yes, once you’ve opened Draft Punk on that device while connected. Your work is saved on the device, and syncs to your account when you’re next online with Draft Punk open.</p></div></details>
+            <details class="" id="undo"><summary>Can I get back something I deleted or changed?</summary><div><p>Each chapter has a <b>History</b> of earlier versions, kept for 30 days. Name a version to keep it for good. Deleted chapters go to <b>Recently deleted</b>, at the bottom of the Write page.</p></div></details>
+            <details class="" id="export"><summary>How do I get my work out?</summary><div><p><b>Export story</b> on the Write page gives you a Word document, PDF or RTF, including a standard manuscript layout. <b>Backup</b> in the ··· menu saves everything on that device to a file you can restore later. It’s worth keeping your own copies of work that matters to you.</p></div></details>
+            <h2 id="game">Tracking and the game</h2>
+            <details class="" id="count"><summary>How do my words get counted?</summary><div><p>Press <b>Sync and save</b> on the Write page and your new words go onto your tracker. If you write somewhere else, type the number into the box on the Dashboard and press <b>Add</b>.</p></div></details>
+            <details class="" id="streak"><summary>What happens if I miss a day?</summary><div><p>A streak freeze covers a missed day automatically, if you have one. You earn a freeze for every five days in a row, and for writing more than 1,500 words in a day. You can hold three. Without enough freezes to cover the days you missed, your streak starts again. Your words and progress aren’t affected.</p></div></details>
+            <details class="" id="buddies"><summary>How do I collect buddies?</summary><div><p>You get one for every 5,000 words you write, and you can rescue others by finishing Word Runner sprints.</p></div></details>
+            <details class="" id="sprints"><summary>What is Word Runner?</summary><div><p>Timed writing sprints, from 5 to 60 minutes. Reach the word target before the clock runs out and you rescue a buddy. You can add what you wrote to your story afterwards, whether or not you hit the target.</p></div></details>
+            <h2 id="others">Writing with others</h2>
+            <details class="" id="friends"><summary>How do I write with friends?</summary><div><p>Sign in, open <b>Writing groups</b> and add friends by username. You can compare word counts, share chapters and send messages. These features are for writers aged 16 and over.</p></div></details>
+            <details class="" id="visible"><summary>What can other people see about me?</summary><div><p>Signed-in users can see your username and word counts. They can’t see your name, email address, photo or age.</p></div></details>
+            <details class="" id="report"><summary>What if someone is bothering me?</summary><div><p>You can report a message, friend request, shared chapter or writer, and block anyone at any time. They aren’t told who reported them, or that you’ve blocked them.</p></div></details>
+            <h2 id="record">The Writing Record</h2>
+            <details class="" id="record-what"><summary>What is the Writing Record?</summary><div><p>A record of how the text in each chapter arrived: typed, dictated, pasted or imported. You can export it, or share it as a read-only link. It shows figures and titles, never your writing or the text you pasted.</p></div></details>
+            <details class="" id="record-proof"><summary>Does it prove I wrote my book?</summary><div><p>Not on its own. It’s evidence of how the text was entered, and it can’t rule out someone retyping words from elsewhere. Publishers and competitions decide for themselves whether to accept it.</p></div></details>
+            <details class="" id="record-check"><summary>Someone sent me a Writing Record. How do I check it?</summary><div><p>Use the <a href="verify.html">Check a Writing Record</a> page. You don’t need an account.</p></div></details>
+            <h2 id="your-account">Your account</h2>
+            <details class="" id="age"><summary>How old do I have to be?</summary><div><p>13 or over. Writers aged 13 to 15 can use all the writing tools, but not friends, messages, groups or chapter sharing.</p></div></details>
+            <details class="" id="notifications"><summary>How do I turn reminders on or off?</summary><div><p>You’ll find them in the ··· menu, under <b>Account</b>. On iPhone and iPad, add Draft Punk to your home screen first, as notifications only work from there.</p></div></details>
+            <details class="" id="delete"><summary>How do I delete my account?</summary><div><p>In the ··· menu, open <b>Account</b> and choose <b>Delete account</b>. This removes your account and your writing for good, so export anything you want to keep first. If you can’t get into the app, see <a href="delete-account.html">deleting your account</a>.</p></div></details>
+            <h2>Still stuck?</h2>
+            <p style="line-height:1.6;">Email <a href="mailto:support@draft-punk.com">support@draft-punk.com</a>.</p>
+
+            <div class="faq-foot">
+                <a href="index.html">BACK TO APP</a>
+                <a href="about.html">ABOUT DRAFT PUNK</a>
+                <a href="privacy.html">PRIVACY POLICY</a>
+                <a href="terms.html">TERMS OF SERVICE</a>
+            </div>
+        </div>
+    </div>
+
+    <script src="theme.js?v=20261123f"></script>
+    <script>
+    // A link to one question (faq.html#export) opens its answer
+    function openLinked() {
+        const el = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+        if (el && el.tagName === 'DETAILS') { el.open = true; el.scrollIntoView(); }
+    }
+    openLinked();
+    window.addEventListener('hashchange', openLinked);
+    </script>
+</body>
+</html>
