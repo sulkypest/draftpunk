@@ -173,6 +173,11 @@ function checkPeriodResets() {
 
 // ── Start a new project ───────────────────────────────────────────────────────
 window.start = function() {
+    // However this form was reached, a limited writer who already has an open
+    // project gets the coming-soon message. Someone with no open project is
+    // never stopped, so nobody can be left without one.
+    const open = activeId && dpData.projects && dpData.projects[activeId];
+    if (!window._startOverFrom && open && open.active && projectLimitReached()) { showProjectLimit(); return; }
     const id = makeProjectId();
     const project = emptyProject({
         title:    document.getElementById('titleIn').value    || 'PROJECT',
@@ -910,15 +915,23 @@ function projectLimitReached() {
     if (!Object.keys(dpData.projects || {}).length) return false;
     return !!(window.dpProjectLimitApplies && window.dpProjectLimitApplies());
 }
+function showProjectLimit() {
+    document.getElementById('projectLimitSignIn').style.display = localStorage.getItem('dpUserId') ? 'none' : '';
+    document.getElementById('projectLimitOverlay').style.display = 'flex';
+    document.getElementById('projectLimitOk').focus();
+}
 window.closeProjectLimit = function() {
     document.getElementById('projectLimitOverlay').style.display = 'none';
+};
+// BACK TO MY PROJECT: also leaves the new project form if that's what's showing
+window.backToMyProject = function() {
+    closeProjectLimit();
+    if (document.getElementById('mainDashboard').classList.contains('hidden')) location.href = 'write.html';
 };
 window.showNewProjectForm = function() {
     closeProjectSwitcher();
     if (projectLimitReached()) {
-        document.getElementById('projectLimitSignIn').style.display = localStorage.getItem('dpUserId') ? 'none' : '';
-        document.getElementById('projectLimitOverlay').style.display = 'flex';
-        document.getElementById('projectLimitOk').focus();
+        showProjectLimit();
         return;
     }
     document.getElementById('mainDashboard').classList.add('hidden');
