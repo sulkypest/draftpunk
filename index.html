@@ -448,6 +448,28 @@
         </div>
     </div>
 
+    <div id="startOverOverlay" class="overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="soTitle">
+        <div class="congrats-box" style="max-width:460px;width:92%;max-height:88vh;overflow-y:auto;text-align:left;">
+            <h2 id="soTitle" tabindex="-1" style="outline:none;margin:0 0 16px;">DELETE THIS BOOK AND START OVER?</h2>
+            <p style="line-height:1.6;margin:0 0 12px;"><b id="soName"></b> will be deleted from Draft Punk for good. <b>You can’t undo this, and you can’t bring the book back.</b></p>
+            <p style="line-height:1.6;margin:0 0 8px;">You will lose:</p>
+            <ul style="line-height:1.6;margin:0 0 12px;padding-left:20px;">
+                <li>every chapter, and its history</li>
+                <li>notes, beats and characters</li>
+                <li>the Writing Record, any links to it, and chapters you’ve shared</li>
+                <li><span id="soFigures"></span></li>
+            </ul>
+            <p style="line-height:1.6;margin:0 0 20px;"><span id="soKeeps"></span> The backup is a file for your own records. <span id="soExport">For a copy you can read, use <a href="write.html" style="color:var(--text);">Export story on the Write page</a> first.</span></p>
+            <button id="soBackup" onclick="startOverBackup()" style="width:100%;">1. DOWNLOAD A BACKUP</button>
+            <p id="soStatus" role="status" style="line-height:1.5;margin:8px 0 16px;font-size:0.875rem;"></p>
+            <label for="soConfirm" style="display:block;margin-bottom:8px;line-height:1.5;">2. Type the book’s title to confirm: <b id="soName2"></b></label>
+            <input type="text" id="soConfirm" autocomplete="off" oninput="startOverRefresh()" style="width:100%;box-sizing:border-box;margin-bottom:16px;">
+            <button id="soGo" onclick="startOverErase()" style="width:100%;background:var(--signal-red);color:#ffffff;">3. DELETE THIS BOOK FOR GOOD</button>
+            <p id="soError" role="alert" style="line-height:1.5;margin:8px 0 0;font-size:0.875rem;"></p>
+            <button id="soCancel" class="btn-secondary" onclick="closeStartOver()" style="width:100%;margin-top:8px;">KEEP MY BOOK</button>
+        </div>
+    </div>
+
     <div id="bossZoomOverlay" class="overlay" onclick="closeBossZoom()">
         <div class="congrats-circle">
             <div style="font-size:0.75rem;letter-spacing:3px;color:var(--text-dim);margin-bottom:6px;">BOSS INTEL</div>
@@ -499,12 +521,13 @@
     <script src="data.js?v=20261123f"></script>
     <script src="buddy-data.js?v=20261123f"></script>
     <script src="tracker.js?v=20261123f"></script>
-    <script src="chapter-store.js?v=20261208b"></script>
-    <script src="backup.js?v=20261208b"></script>
+    <script src="chapter-store.js?v=20261221j"></script>
+    <script src="backup.js?v=20261221j"></script>
     <script src="fx.js?v=20261123f"></script>
-    <script src="script.js?v=20261123f"></script>
+    <script src="script.js?v=20261221j"></script>
+    <script src="start-over.js?v=20261221j"></script>
     <script src="data-merge.js?v=20261123f"></script>
-    <script type="module" src="sync.js?v=20261210a"></script>
+    <script type="module" src="sync.js?v=20261221j"></script>
     <script>
         if ('serviceWorker' in navigator) {
             navigator.serviceWorker.register('./sw.js');

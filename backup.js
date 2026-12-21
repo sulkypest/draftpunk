@@ -60,13 +60,16 @@ window.exportData = async function() {
             try { cloud = await window.pullWritingFromCloud(pid); } catch (e) { cloud = null; }
             if (!cloud) { cloudMissed = true; continue; }
             // Keep the newer copy of each chapter
+            const arranged = window.DPChapterStore ? window.DPChapterStore.arrange(chaptersByProject[pid] || [], cloud) : null;
             const byId = {};
             (chaptersByProject[pid] || []).forEach(c => { if (c && c.id) byId[c.id] = c; });
             cloud.forEach(c => {
                 if (!c || !c.id) return;
                 if (!byId[c.id] || (c.updatedAt || 0) > (byId[c.id].updatedAt || 0)) byId[c.id] = c;
             });
-            chaptersByProject[pid] = Object.values(byId).sort((a, b) => (a.order || 0) - (b.order || 0));
+            chaptersByProject[pid] = arranged
+                ? arranged.ids.map(id => byId[id]).filter(Boolean).map((c, i) => ({ ...c, order: i }))
+                : Object.values(byId).sort((a, b) => (a.order || 0) - (b.order || 0));
         }
     }
     data.chaptersByProject = chaptersByProject;
@@ -82,6 +85,7 @@ window.exportData = async function() {
     if (cloudMissed) {
         alert('Backup saved, but the cloud couldn\'t be reached, so it holds only the chapters on this device. Try again when you\'re online for a complete backup.');
     }
+    return { complete: !cloudMissed };
 };
 
 // ── Restore ───────────────────────────────────────────────────────────────────

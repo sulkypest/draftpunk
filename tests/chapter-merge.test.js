@@ -63,11 +63,34 @@ test('a tie keeps this device and pushes nothing', () => {
     assert.strictEqual(r.toPush.length, 0);
 });
 
-test('order follows stored positions; shared positions put the older chapter first', () => {
-    const local = [ch('x', 20, 'X', 2), ch('y', 30, 'Y', 1)];
-    const cloud = [ch('z', 10, 'Z', 1)];
+test('a book never arranged since Dec 2026: this device keeps its own order, and a disagreement is reported', () => {
+    const local = [ch('b', 1, 'B', 0), ch('a', 1, 'A', 1)];
+    const cloud = [ch('a', 9, 'A2', 0), ch('b', 1, 'B', 1), ch('c', 1, 'C', 2)];
     const r = merge(local, cloud);
-    assert.deepStrictEqual(r.chapters.map(c => c.id), ['z', 'y', 'x']);
+    assert.deepStrictEqual(r.chapters.map(c => c.id), ['b', 'a', 'c']);
+    assert.strictEqual(r.chapters[1].content, 'A2');          // newest text, whatever the order
+    assert.strictEqual(r.orderConflict, true);
+});
+
+test('the most recent arrangement wins as a whole, whichever copy has the newer text', () => {
+    const at = (c, orderAt) => ({ ...c, orderAt });
+    const local = ['a', 'b', 'c'].map((id, i) => at(ch(id, id === 'b' ? 50 : 1, id, i), 10));
+    const cloud = ['c', 'b', 'a'].map((id, i) => at(ch(id, 1, id, i), 20));
+    const r = merge(local, cloud);
+    assert.deepStrictEqual(r.chapters.map(c => c.id), ['c', 'b', 'a']);
+    assert.strictEqual(r.orderStamp, 20);
+    assert.strictEqual(r.orderConflict, false);
+    assert.deepStrictEqual(r.toPush.map(c => c.id), ['b']);
+    assert.deepStrictEqual(merge(cloud, local).chapters.map(c => c.id), ['c', 'b', 'a']);
+});
+
+test('chapters only one copy has: added at the end stays at the end, otherwise after the one it followed', () => {
+    const at = (c, orderAt) => ({ ...c, orderAt });
+    const cloud = ['c', 'a', 'b'].map((id, i) => at(ch(id, 1, id, i), 20));
+    const end = merge(['a', 'b', 'c', 'new'].map((id, i) => ch(id, 1, id, i)), cloud);
+    assert.deepStrictEqual(end.chapters.map(c => c.id), ['c', 'a', 'b', 'new']);
+    const mid = merge(['a', 'mid', 'b', 'c'].map((id, i) => ch(id, 1, id, i)), cloud);
+    assert.deepStrictEqual(mid.chapters.map(c => c.id), ['c', 'a', 'mid', 'b']);
 });
 
 test('no text is ever lost: every chapter id from either side is in the result', () => {
@@ -80,4 +103,11 @@ test('no text is ever lost: every chapter id from either side is in the result',
 test('bad input is handled', () => {
     assert.deepStrictEqual(merge(null, undefined).chapters, []);
     assert.deepStrictEqual(merge([null, {}], [null]).chapters, []);
+});
+
+test('an old copy of the app saving one chapter\'s old position cannot jumble the book', () => {
+    const at = (id, order, orderAt, u) => ({ ...ch(id, u || 1, id, order), orderAt });
+    const local = [at('d', 0, 50), at('a', 1, 50), at('b', 2, 50)];
+    const cloud = [at('d', 2, 50, 9), at('a', 1, 50), at('b', 2, 50), at('new', 3, 50)];
+    assert.deepStrictEqual(merge(local, cloud).chapters.map(c => c.id), ['d', 'a', 'b', 'new']);
 });

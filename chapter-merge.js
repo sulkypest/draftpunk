@@ -63,12 +63,16 @@
             changed = true;
         });
 
-        // Chapter order: by each chapter's stored position; where two share a
-        // position (e.g. one added on each device), the older one comes first.
-        const sorted = merged.slice().sort((a, b) => ((a.order || 0) - (b.order || 0)) || (t(a) - t(b)));
+        // Chapter order: the whole book's order comes from the copy arranged
+        // most recently (chapter-store.js), whichever copy each text came from.
+        const store = root.DPChapterStore || (typeof require !== 'undefined' && require('./chapter-store.js'));
+        const arranged = store.arrange(local, cloud);
+        const byId = {};
+        merged.forEach(ch => { byId[ch.id] = ch; });
+        const sorted = arranged.ids.map(id => byId[id]).filter(Boolean);
         if (!changed) changed = sorted.some((ch, i) => ch !== local[i]);
 
-        return { chapters: sorted, toPush, replaced, changed };
+        return { chapters: sorted, toPush, replaced, changed, orderStamp: arranged.stamp, orderConflict: arranged.conflict };
     }
 
     // Chapters merged into another chapter on some device (Dec 2026). The
@@ -96,4 +100,4 @@
     const api = { merge, mergedAway };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     if (typeof window !== 'undefined') window.DPChapterMerge = api;
-})(this);
+})(typeof window !== 'undefined' ? window : globalThis);
