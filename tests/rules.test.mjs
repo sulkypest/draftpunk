@@ -3,7 +3,7 @@
 // (requires: npm i -D @firebase/rules-unit-testing firebase)
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
-import { doc, setDoc, getDoc, deleteDoc, updateDoc } from 'firebase/firestore';
+import { doc, setDoc, getDoc, deleteDoc, updateDoc, getDocs, collection, query, where, writeBatch, deleteField } from 'firebase/firestore';
 
 const env = await initializeTestEnvironment({
     projectId: 'dp-rules-test',
@@ -181,6 +181,30 @@ await t('owner can delete the owner entry last', () => assertSucceeds(deleteDoc(
 await t('a report with no owner entry and no account ID can\'t be deleted by anyone', async () => {
     await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'evidenceShares/dddddddddddddddddddddddd'), { title: 'T' }));
     await assertFails(deleteDoc(doc(as('adult'), 'evidenceShares/dddddddddddddddddddddddd')));
+});
+
+// Chapter order and deleting a project (Dec 2026)
+await env.withSecurityRulesDisabled(async ctx => {
+    const db = ctx.firestore();
+    for (const c of ['o1', 'o2']) await setDoc(doc(db, 'users/adult/writing/' + c), { projectId: 'p', content: 'text ' + c, order: 0 });
+    await setDoc(doc(db, 'users/adult/writing/o1/versions/v1'), { projectId: 'p' });
+    await setDoc(doc(db, 'users/adult/evidence/o1'), { projectId: 'p' });
+    await setDoc(doc(db, 'users/adult/private/data'), { updatedAt: 1, draftPunkData: { activeProjectId: 'q', projects: { p: { title: 'P' }, q: { title: 'Q' } } }, notesData: { p: [1], q: [2] } });
+    await setDoc(doc(db, 'shares/adult_o1'), { ownerId: 'adult', projectId: 'p', sharedWith: ['teen'] });
+});
+const batchOrder = who => { const db = as(who), b = writeBatch(db); ['o1', 'o2'].forEach((c, i) => b.update(doc(db, 'users/adult/writing/' + c), { order: 1 - i, orderAt: 5 })); return b.commit(); };
+await t('owner can save a whole book\'s order', () => assertSucceeds(batchOrder('adult')));
+await t('saving the order leaves the text alone', async () => { const d = (await getDoc(doc(as('adult'), 'users/adult/writing/o1'))).data(); if (d.content !== 'text o1' || d.order !== 1) throw new Error(JSON.stringify(d)); });
+await t('nobody else can change the order', () => assertFails(batchOrder('teen')));
+await t('looking up a link with no owner entry is refused (the app allows for this)', () => assertFails(getDoc(doc(as('adult'), 'recordOwners/none'))));
+await t('deleting a link that has already gone is refused (the app allows for this)', () => assertFails(deleteDoc(doc(as('adult'), 'evidenceShares/none'))));
+await t('deleting a project: owner can find their shares', () => assertSucceeds(getDocs(query(collection(as('adult'), 'shares'), where('ownerId', '==', 'adult')))));
+await t('deleting a project: chapters, history, record and shares go together', () => { const db = as('adult'), b = writeBatch(db); ['users/adult/writing/o1/versions/v1', 'users/adult/evidence/o1', 'shares/adult_o1', 'users/adult/writing/o1', 'users/adult/writing/o2'].forEach(p => b.delete(doc(db, p))); return assertSucceeds(b.commit()); });
+await t('deleting a project: only that project leaves the record', async () => {
+    const ref = doc(as('adult'), 'users/adult/private/data');
+    await assertSucceeds(setDoc(ref, { updatedAt: 2, draftPunkData: { projects: { p: deleteField() } }, notesData: { p: deleteField() } }, { merge: true }));
+    const d = (await getDoc(ref)).data();
+    if (JSON.stringify(Object.keys(d.draftPunkData.projects)) !== '["q"]' || d.draftPunkData.activeProjectId !== 'q' || d.notesData.p || !d.notesData.q) throw new Error(JSON.stringify(d));
 });
 
 console.log(`\n${n} passed, ${failed} failed`);

@@ -72,7 +72,47 @@
         return out;
     }
 
-    const api = { writeMain, readFor, allSetAside, PREFIX };
+    // ── Chapter order (Dec 2026) ─────────────────────────────────────────────
+    // Moving a chapter stamps every chapter in the book with the same time
+    // (orderAt). Two copies of a book are arranged as a whole by whichever was
+    // arranged most recently: positions are never mixed chapter by chapter
+    // (that used to jumble books).
+    //
+    // arrange(local, cloud) → { ids, stamp, conflict }
+    //   ids       every chapter id from either copy, in order
+    //   stamp     when that order was set (0 = never, i.e. before this existed)
+    //   conflict  neither copy has a time and they disagree: this device's
+    //             order is used here, and the writer is asked which is right
+    const stampOf = list => list.reduce((m, c) => Math.max(m, Number(c.orderAt) || 0), 0);
+    const at = c => (Number.isFinite(c.order) ? c.order : Infinity);
+    function sortByOrder(list) {
+        return (Array.isArray(list) ? list : []).filter(c => c && c.id).slice().sort((a, b) => {
+            const x = at(a), y = at(b);
+            return x === y ? (a.updatedAt || 0) - (b.updatedAt || 0) : x < y ? -1 : 1;
+        });
+    }
+    function arrange(local, cloud) {
+        const l = (Array.isArray(local) ? local : []).filter(c => c && c.id), c = sortByOrder(cloud);
+        const ls = stampOf(l), cs = stampOf(c);
+        const inL = new Set(l.map(x => x.id)), inC = new Set(c.map(x => x.id));
+        // Same time on both but different positions: an older copy of the app
+        // (a tab left open) saved one chapter's old position to the cloud.
+        // This device's order is the one that was arranged, so it stands.
+        const useLocal = ls > cs || (ls === cs && l.some(x => inC.has(x.id)));
+        const base = (useLocal ? l : c).map(x => x.id), extra = (useLocal ? c : l).map(x => x.id);
+        const inBase = new Set(base), out = base.slice();
+        extra.forEach((id, i) => {
+            if (inBase.has(id)) return;
+            // At the end of its own copy → at the end. Otherwise straight after
+            // the chapter it followed there.
+            if (extra.slice(i + 1).every(x => !inBase.has(x))) { out.push(id); return; }
+            out.splice(i ? out.indexOf(extra[i - 1]) + 1 : 0, 0, id);
+        });
+        const a = l.filter(x => inC.has(x.id)).map(x => x.id), b = c.filter(x => inL.has(x.id)).map(x => x.id);
+        return { ids: out, stamp: Math.max(ls, cs), conflict: !ls && !cs && a.join('|') !== b.join('|') };
+    }
+
+    const api = { writeMain, readFor, allSetAside, arrange, sortByOrder, PREFIX };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     if (typeof window !== 'undefined') window.DPChapterStore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

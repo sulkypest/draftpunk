@@ -196,18 +196,10 @@ window.switchProject = function(id) {
 };
 
 // ── Delete a project ──────────────────────────────────────────────────────────
-window.deleteProject = function(id) {
-    if (!dpData.projects || !dpData.projects[id]) return;
-    const title = dpData.projects[id].title || 'this project';
-    if (!confirm('Delete "' + title + '"? This cannot be undone.')) return;
-    delete dpData.projects[id];
-    if (dpData.activeProjectId === id) {
-        const remaining = Object.keys(dpData.projects);
-        dpData.activeProjectId = remaining.length ? remaining[0] : null;
-    }
-    localStorage.setItem('draftPunkData', JSON.stringify(dpData));
-    location.reload();
-};
+// ✕ in PROJECTS: deletes everything in that project, here and in the cloud
+// (start-over.js asks first). Until Dec 2026 it only came off this device's
+// list, and could come back from the cloud.
+window.deleteProject = function(id) { closeProjectSwitcher(); window.openDeleteProject(id); };
 
 // ── Floating damage number ────────────────────────────────────────────────────
 function showDamageNumber(val) {

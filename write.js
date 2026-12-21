@@ -247,6 +247,7 @@ window.deleteChapter = function(id) {
     writingData.chapters = writingData.chapters.filter(c => c.id !== id);
     writingData.chapters.forEach((c, i) => c.order = i);
     saveMeta();
+    scheduleOrderSave();
     // Its counted words leave the ledger (the tracker total itself is unchanged)
     if (ch.syncedWords) {
         const dpData = JSON.parse(localStorage.getItem('draftPunkData') || '{}');
@@ -280,9 +281,7 @@ window.moveChapter = function(id, delta) {
     if (idx === -1 || newIdx < 0 || newIdx >= writingData.chapters.length) return;
     [writingData.chapters[idx], writingData.chapters[newIdx]] =
         [writingData.chapters[newIdx], writingData.chapters[idx]];
-    writingData.chapters.forEach((c, i) => c.order = i);
-    saveMeta();
-    renderAll();
+    chaptersReordered();
 };
 
 window.promptMoveChapter = function(id) {
@@ -298,9 +297,7 @@ window.promptMoveChapter = function(id) {
     if (fromIdx === toIdx) return;
     const [removed] = writingData.chapters.splice(fromIdx, 1);
     writingData.chapters.splice(toIdx, 0, removed);
-    writingData.chapters.forEach((c, i) => c.order = i);
-    saveMeta();
-    renderAll();
+    chaptersReordered();
 };
 
 // ── Moving your own text (Dec 2026) ──────────────────────────────────────────
@@ -547,14 +544,14 @@ window.mergeWithNext = async function(id) {
     if (!saveMeta()) { undo(); alert('Sorry — this device is out of space, so nothing was changed.'); return; }
     if (signedIn) {
         try {
-            await window.pushWritingChapterToCloud(chapterForCloud(a));
+            await sendChapter(a);
         } catch (e) {
             undo();
             alert('Sorry — Draft Punk couldn\'t reach the cloud, so nothing was changed. Try again in a moment.');
             return;
         }
         // Later chapters moved up one place
-        writingData.chapters.slice(cur + 1).forEach(c => pushChapter(c));
+        scheduleOrderSave();
         if (window.deleteWritingChapterFromCloud) window.deleteWritingChapterFromCloud(b.id);
     }
     // Writing Record: b's figures join a's (the record for a is made now,
@@ -704,7 +701,7 @@ function queueToast(sprite, title, sub) {
 function pushChapter(ch) {
     if (!window.pushWritingChapterToCloud) return;
     if (!navigator.onLine && localStorage.getItem('dpUserId')) { failedCloudSaves.add(ch.id); setSaveStatus('offline'); return; }
-    window.pushWritingChapterToCloud(chapterForCloud(ch))
+    sendChapter(ch)
         .then(() => { failedCloudSaves.delete(ch.id); })
         .catch(() => { failedCloudSaves.add(ch.id); setSaveStatus('local-only'); });
 }
@@ -1562,7 +1559,7 @@ function saveAllNow() {
     saveMeta();
     setSaveStatus('saving');
     const promises = writingData.chapters.map(ch => {
-        if (window.pushWritingChapterToCloud) return window.pushWritingChapterToCloud({ ...ch, projectId: activeProjectId });
+        if (window.pushWritingChapterToCloud) return sendChapter(ch);
         return Promise.resolve();
     });
     return Promise.all(promises)
@@ -1639,12 +1636,116 @@ const pendingCloudSaves = new Set();
 // sign-in, when this device's newer chapters are sent to the cloud).
 const failedCloudSaves = new Set();
 
+// ── Chapter order ─────────────────────────────────────────────────────────────
+// A chapter's position is saved to the cloud only with the whole book's order
+// (saveOrderToCloud), never with its text: sending one chapter's position on
+// its own is what used to jumble books. The one exception is a chapter the
+// cloud doesn't have yet, which needs a position to start with.
+let cloudChapterIds = null;      // chapters known to be in the cloud (null until it's been read)
+let orderConflict   = null;      // { cloudIds } while two devices disagree and the writer hasn't chosen
+let orderTimer      = null;
+
 function chapterForCloud(ch) {
-    return {
+    const out = {
         id: ch.id, title: ch.title, content: ch.content,
-        order: ch.order, wordCount: ch.wordCount, syncedWords: ch.syncedWords || 0,
+        wordCount: ch.wordCount, syncedWords: ch.syncedWords || 0,
         projectId: activeProjectId, updatedAt: ch.updatedAt
     };
+    if (cloudChapterIds && !cloudChapterIds.has(ch.id)) { out.order = ch.order; out.orderAt = ch.orderAt || 0; }
+    return out;
+}
+function sendChapter(ch) {
+    return window.pushWritingChapterToCloud(chapterForCloud(ch)).then(r => { if (cloudChapterIds) cloudChapterIds.add(ch.id); return r; });
+}
+
+// The writer moved a chapter: this is now the book's order everywhere
+function chaptersReordered() {
+    const last = writingData.chapters.reduce((m, c) => Math.max(m, Number(c.orderAt) || 0), 0);
+    const now  = Math.max(Date.now(), last + 1);
+    writingData.chapters.forEach((c, i) => { c.order = i; c.orderAt = now; });
+    orderConflict = null;
+    saveMeta();
+    renderAll();
+    renderOrderNotice();
+    scheduleOrderSave();
+}
+function scheduleOrderSave() {
+    if (!window.pushChapterOrderToCloud || !localStorage.getItem('dpUserId')) return;
+    clearTimeout(orderTimer);
+    orderTimer = setTimeout(saveOrderToCloud, 600);
+}
+// If this can't be sent (offline, or the cloud hasn't been read yet), the order
+// is safe on this device with its time, and is sent on the next visit.
+async function saveOrderToCloud() {
+    clearTimeout(orderTimer); orderTimer = null;
+    if (!window.pushChapterOrderToCloud || !cloudChapterIds || orderConflict) return;
+    if (!navigator.onLine) { setSaveStatus('offline'); return; }
+    const items = () => writingData.chapters.filter(c => cloudChapterIds.has(c.id)).map(c => ({ id: c.id, order: c.order, orderAt: c.orderAt || 0 }));
+    setSaveStatus('saving');
+    try {
+        // What's there now? Chapters may have been deleted on another device,
+        // or the book rearranged there more recently (this page may have been
+        // open for a while): then that order stands, and is picked up here on
+        // the next visit.
+        const now = await window.pullWritingFromCloud(activeProjectId);
+        if (!now) throw new Error('cloud not read');
+        cloudChapterIds = new Set(now.map(c => c.id));
+        const newest = list => list.reduce((m, c) => Math.max(m, Number(c.orderAt) || 0), 0);
+        if (newest(now) <= newest(writingData.chapters)) await window.pushChapterOrderToCloud(items());
+        setSaveStatus(failedCloudSaves.size ? 'local-only' : 'saved');
+    } catch (e) { console.warn('Chapter order not saved to the cloud:', e); setSaveStatus('local-only'); }
+}
+
+// Books arranged before Dec 2026 can be in a different order on each device,
+// with nothing to say which is right. Ask; change nothing until answered.
+function renderOrderNotice() {
+    let el = document.getElementById('orderNotice');
+    const list = document.getElementById('writeChapterList');
+    if (!orderConflict) { if (el) el.remove(); return; }
+    if (el || !list) return;
+    el = document.createElement('div');
+    el.id = 'orderNotice';
+    el.style.cssText = 'border:2px solid var(--neon);padding:14px;margin:0 0 14px;line-height:1.5;font-size:0.95rem;';
+    el.innerHTML = '<b>Your chapters are in a different order in your account.</b><br>Choose which order to keep. Your writing isn’t affected.' +
+        '<button type="button" id="orderCompare" style="display:block;width:100%;margin-top:12px;min-height:44px;">COMPARE THE TWO</button>';
+    list.parentNode.insertBefore(el, list);
+    document.getElementById('orderCompare').onclick = openOrderChooser;
+}
+function openOrderChooser() {
+    if (!orderConflict) return;
+    const byId = {};
+    writingData.chapters.forEach(c => { byId[c.id] = c; });
+    const here  = writingData.chapters.map(c => c.id);
+    const there = window.DPChapterStore.arrange([], [
+        ...orderConflict.cloudIds.filter(id => byId[id]).map((id, i) => ({ id, order: i })),
+        ...here.filter(id => !orderConflict.cloudIds.includes(id)).map((id, i) => ({ id, order: 1e6 + i }))
+    ]).ids;
+    const col = (name, ids, key) => `<div style="flex:1 1 220px;min-width:0;border:1px solid var(--border);padding:14px;">
+        <h3 style="margin:0 0 10px;font-size:1rem;">${name}</h3>
+        <ol style="margin:0 0 14px;padding-left:28px;line-height:1.7;max-height:45vh;overflow-y:auto;">${ids.map((id, i) =>
+            `<li style="overflow-wrap:anywhere;${here[i] !== there[i] ? 'font-weight:700;' : 'color:var(--text-dim);'}">${escapeHtml(byId[id].title || 'Untitled')}</li>`).join('')}</ol>
+        <button type="button" data-keep="${key}" style="width:100%;min-height:44px;">KEEP THIS ORDER</button></div>`;
+    const o = document.createElement('div');
+    o.className = 'overlay'; o.id = 'orderOverlay'; o.style.display = 'flex';
+    o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'Choose your chapter order');
+    o.innerHTML = `<div class="congrats-box" style="max-width:640px;width:94%;max-height:90vh;overflow-y:auto;text-align:left;">
+        <h2 style="margin:0 0 8px;">WHICH ORDER IS RIGHT?</h2>
+        <p style="margin:0 0 16px;line-height:1.5;">Differences are in bold. Only the order changes, and you can still move chapters afterwards.</p>
+        <div style="display:flex;flex-wrap:wrap;gap:12px;">${col('On this device', here, 'here')}${col('In your account', there, 'there')}</div>
+        <button type="button" class="btn-secondary" data-keep="" style="width:100%;margin-top:12px;">DECIDE LATER</button></div>`;
+    o.onclick = e => {
+        const b = e.target.closest('[data-keep]');
+        if (!b) return;
+        o.remove();
+        if (!b.dataset.keep) return;
+        const now = {};
+        writingData.chapters.forEach(c => { now[c.id] = c; });
+        const ids = (b.dataset.keep === 'here' ? here : there).filter(id => now[id]);
+        writingData.chapters = [...ids.map(id => now[id]), ...writingData.chapters.filter(c => !ids.includes(c.id))];
+        chaptersReordered();
+        showWriteToast(null, '✓ CHAPTER ORDER SAVED', 'IT WILL MATCH ON ALL YOUR DEVICES');
+    };
+    document.body.appendChild(o);
 }
 
 function scheduleCloudSave(ch) {
@@ -1658,7 +1759,7 @@ function scheduleCloudSave(ch) {
             setSaveStatus('offline');
         } else if (window.pushWritingChapterToCloud) {
             try {
-                await window.pushWritingChapterToCloud(chapterForCloud(ch));
+                await sendChapter(ch);
                 failedCloudSaves.delete(ch.id);
                 setSaveStatus(failedCloudSaves.size ? 'local-only' : 'saved');
             } catch (e) {
@@ -1683,13 +1784,14 @@ async function retryFailedCloudSaves() {
         for (const id of [...failedCloudSaves]) {
             const ch = writingData && writingData.chapters.find(c => c.id === id);
             if (!ch) { failedCloudSaves.delete(id); continue; }
-            try { await window.pushWritingChapterToCloud(chapterForCloud(ch)); failedCloudSaves.delete(id); }
+            try { await sendChapter(ch); failedCloudSaves.delete(id); }
             catch (e) { console.warn('Chapter cloud save retry failed:', e); }
         }
     } finally { retryingCloud = false; }
     setSaveStatus(failedCloudSaves.size ? 'local-only' : 'saved');
 }
 window.addEventListener('online', () => {
+    scheduleOrderSave();
     if (failedCloudSaves.size) retryFailedCloudSaves();
     else { const el = document.getElementById('writeSaveStatus'); if (el && /OFFLINE/.test(el.textContent)) el.textContent = ''; }
     if (window.schedulePush) window.schedulePush();      // notes, projects and the rest
@@ -1698,15 +1800,12 @@ window.addEventListener('offline', () => setSaveStatus('offline'));
 
 // Flush any unsaved chapters immediately when the page closes
 window.addEventListener('beforeunload', () => {
+    if (orderTimer) saveOrderToCloud();
     if (!window.pushWritingChapterToCloud || pendingCloudSaves.size === 0) return;
     pendingCloudSaves.forEach(id => {
         clearTimeout(cloudTimers[id]);
         const ch = writingData && writingData.chapters.find(c => c.id === id);
-        if (ch) window.pushWritingChapterToCloud({
-            id: ch.id, title: ch.title, content: ch.content,
-            order: ch.order, wordCount: ch.wordCount, syncedWords: ch.syncedWords || 0,
-            projectId: activeProjectId, updatedAt: ch.updatedAt
-        }).catch(() => {});   // page is closing; local copy is already saved
+        if (ch) sendChapter(ch).catch(() => {});   // page is closing; local copy is already saved
     });
 });
 
@@ -1754,6 +1853,7 @@ document.addEventListener('dpAuthChanged', async function(e) {
         // made from here on still save as normal.
         return;
     }
+    cloudChapterIds = new Set(cloudChapters.map(c => c.id));
     // Combine this device's chapters with the cloud's one chapter at a time
     // (chapter-merge.js), so a newer edit to one chapter on another device
     // never wipes out unsynced work on a different chapter here.
@@ -1771,7 +1871,19 @@ document.addEventListener('dpAuthChanged', async function(e) {
     // writer typed while those versions were saving (their newer edit wins).
     const result = window.DPChapterMerge.merge(writingData.chapters, cloudChapters);
 
-    if (result.changed) {
+    // The whole book takes the winning order, with the time it was set
+    orderConflict = result.orderConflict ? { cloudIds: window.DPChapterStore.sortByOrder(cloudChapters).map(c => c.id) } : null;
+    const cloudPlace = {};
+    cloudChapters.forEach(c => { cloudPlace[c.id] = c.order + '|' + (Number(c.orderAt) || 0); });
+    let renumbered = false;
+    result.chapters.forEach((c, i) => {
+        if (c.order !== i || (Number(c.orderAt) || 0) !== result.orderStamp) renumbered = true;
+        c.order = i;
+        if (result.orderStamp) c.orderAt = result.orderStamp;
+    });
+    const orderOutOfStep = result.chapters.some(c => cloudPlace[c.id] !== undefined && cloudPlace[c.id] !== c.order + '|' + (Number(c.orderAt) || 0));
+
+    if (result.changed || renumbered) {
         writingData.chapters = result.chapters;
         saveMeta();
         recountChapters();
@@ -1782,12 +1894,15 @@ document.addEventListener('dpAuthChanged', async function(e) {
 
     if (result.toPush.length) {
         setSaveStatus('saving');
-        Promise.all(result.toPush.map(ch => window.pushWritingChapterToCloud({ ...ch, projectId: activeProjectId })))
+        Promise.all(result.toPush.map(ch => sendChapter(ch)))
             .then(() => setSaveStatus('saved'))
             .catch(() => setSaveStatus('local-only'));
     } else if (result.changed) {
         setSaveStatus('saved');
     }
+
+    renderOrderNotice();
+    if (orderOutOfStep && !orderConflict) scheduleOrderSave();
 
     // Chapters are now current: add any sprint waiting for the end of one
     applySprintAppends();
@@ -1851,6 +1966,7 @@ window.dpAddImportedChapters = function(list) {
     if (!added.length) return 0;
     writingData.chapters.forEach((c, i) => c.order = i);
     saveMeta();
+    scheduleOrderSave();
 
     const counted = added.reduce((s, c) => s + c.syncedWords, 0);
     const dpData = JSON.parse(localStorage.getItem('draftPunkData') || '{}');
@@ -1865,7 +1981,7 @@ window.dpAddImportedChapters = function(list) {
     updateFooter();
     if (window.pushWritingChapterToCloud) {
         setSaveStatus('saving');
-        Promise.all(added.map(ch => window.pushWritingChapterToCloud({ ...ch, projectId: activeProjectId })))
+        Promise.all(added.map(ch => sendChapter(ch)))
             .then(() => setSaveStatus('saved'))
             .catch(() => { added.forEach(ch => failedCloudSaves.add(ch.id)); setSaveStatus('local-only'); });
     }
