@@ -1,9 +1,9 @@
-const CACHE = 'draftpunk-v150';
+const CACHE = 'draftpunk-v151';
 
 const PRECACHE = [
     './',
     './index.html',
-    './style.css?v=20261210a',
+    './style.css?v=20261221m',
     './script.js',
     './fx.js',
     './sidebar.js',
@@ -69,6 +69,7 @@ const PRECACHE = [
     './versions.js',
     './nav-height.js',
     './friend-picker.js',
+    './tips.js',
 ];
 
 self.addEventListener('install', event => {
