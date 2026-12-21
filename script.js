@@ -173,15 +173,21 @@ function checkPeriodResets() {
 
 // ── Start a new project ───────────────────────────────────────────────────────
 window.start = function() {
+    // However this form was reached, a limited writer who already has an open
+    // project gets the coming-soon message. Someone with no open project is
+    // never stopped, so nobody can be left without one.
+    const open = activeId && dpData.projects && dpData.projects[activeId];
+    if (open && open.active && projectLimitReached()) { showProjectLimit(); return; }
     const id = makeProjectId();
-    if (!dpData.projects) dpData.projects = {};
-    dpData.projects[id] = emptyProject({
+    const project = emptyProject({
         title:    document.getElementById('titleIn').value    || 'PROJECT',
         goal:     parseInt(document.getElementById('goalIn').value) || 80000,
         deadline: document.getElementById('deadlineIn').value,
         genre:    document.getElementById('genreIn').value,
         logs:     [{ date: new Date().toLocaleDateString(), total: 0 }]
     });
+    if (!dpData.projects) dpData.projects = {};
+    dpData.projects[id] = project;
     dpData.activeProjectId = id;
     localStorage.setItem('draftPunkData', JSON.stringify(dpData));
     window.location.href = 'write.html';
@@ -838,6 +844,7 @@ window.closeBuddyZoom = function() { document.getElementById('buddyZoomOverlay')
 
 // ── Project settings (edit current) ──────────────────────────────────────────
 window.showProjectSettings = function() {
+    document.getElementById('startOverLink').style.display = window.dpProjectLimitApplies && window.dpProjectLimitApplies() ? '' : 'none';
     document.getElementById('editTitle').value    = state.title;
     document.getElementById('editGenre').value    = state.genre;
     document.getElementById('editGoal').value     = state.goal;
@@ -889,8 +896,34 @@ window.closeProjectSwitcher = function() {
 };
 
 // Show setup form for creating a new project (without losing current)
+// More than one project is "coming soon" for new writers. Only the NEW PROJECT
+// button checks this: existing projects, switching, syncing, RESTORE and a
+// writer's first project never do. Anyone using the app before the limit is exempt
+// (window.dpProjectLimitApplies, sync.js). If that can't be worked out, e.g.
+// offline, the writer is let through.
+function projectLimitReached() {
+    if (!Object.keys(dpData.projects || {}).length) return false;
+    return !!(window.dpProjectLimitApplies && window.dpProjectLimitApplies());
+}
+function showProjectLimit() {
+    document.getElementById('projectLimitSignIn').style.display = localStorage.getItem('dpUserId') ? 'none' : '';
+    document.getElementById('projectLimitOverlay').style.display = 'flex';
+    document.getElementById('projectLimitOk').focus();
+}
+window.closeProjectLimit = function() {
+    document.getElementById('projectLimitOverlay').style.display = 'none';
+};
+// BACK TO MY PROJECT: also leaves the new project form if that's what's showing
+window.backToMyProject = function() {
+    closeProjectLimit();
+    if (document.getElementById('mainDashboard').classList.contains('hidden')) location.href = 'write.html';
+};
 window.showNewProjectForm = function() {
     closeProjectSwitcher();
+    if (projectLimitReached()) {
+        showProjectLimit();
+        return;
+    }
     document.getElementById('mainDashboard').classList.add('hidden');
     document.getElementById('setup').style.display = 'block';
     document.getElementById('setup').scrollIntoView();

@@ -1,4 +1,4 @@
-const CACHE = 'draftpunk-v149';
+const CACHE = 'draftpunk-v150';
 
 const PRECACHE = [
     './',
@@ -55,6 +55,8 @@ const PRECACHE = [
     './messages.js',
     './privacy.html',
     './terms.html',
+    './faq.html',
+    './about.html',
     './sentry.js',
     './notes.html',
     './notes.js',
