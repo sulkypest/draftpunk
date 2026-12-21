@@ -1729,6 +1729,19 @@ async function showAccountOverlay() {
 }
 window.showAccountOverlay = showAccountOverlay;
 
+// ── One-project limit for new writers ─────────────────────────────────────────
+// Accounts created before this moment can add projects as they always could.
+// Set it to the time the limit goes live. Display only: nothing is removed.
+const PROJECT_LIMIT_FROM = Date.parse('2026-12-22T00:00:00Z');
+window.dpProjectLimitApplies = function() {
+    if (currentUser) {
+        const made = Date.parse(currentUser.metadata && currentUser.metadata.creationTime);
+        return made >= PROJECT_LIMIT_FROM;          // unknown date: not limited
+    }
+    // Signed in before on this device but not confirmed yet (slow or offline): not limited
+    return !localStorage.getItem('dpUserId');
+};
+
 // ── Nav UI ────────────────────────────────────────────────────────────────────
 function updateNavUI(user) {
     const signInEl   = document.getElementById('navSignIn');

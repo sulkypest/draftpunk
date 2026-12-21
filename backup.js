@@ -82,6 +82,7 @@ window.exportData = async function() {
     if (cloudMissed) {
         alert('Backup saved, but the cloud couldn\'t be reached, so it holds only the chapters on this device. Try again when you\'re online for a complete backup.');
     }
+    return { complete: !cloudMissed };
 };
 
 // ── Restore ───────────────────────────────────────────────────────────────────

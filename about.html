@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ABOUT DRAFT PUNK</title>
+    <link rel="icon" href="DRAFTPUNK.png" type="image/png">
+    <link rel="stylesheet" href="style.css?v=20261210a">
+    <link rel="stylesheet" href="landing.css?v=20261221a">
+    <script src="sentry.js?v=20261123g"></script>
+</head>
+<body class="sb-ready">
+    <!-- The landing page, viewable while signed in. It borrows the landing section
+         from index.html, so there's one copy to maintain, and swaps the sign-in
+         buttons for OPEN DRAFT PUNK. None of the app's own code is loaded here, so
+         it can't start a project or read, change or sync anyone's writing. -->
+    <p id="aboutFallback" hidden>This page couldn’t load. <a href="index.html" style="color:var(--text);">Open Draft Punk</a></p>
+    <script src="theme.js?v=20261123f"></script>
+    <script>
+    fetch('index.html').then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }).then(html => {
+        const page = new DOMParser().parseFromString(html, 'text/html').getElementById('authScreen');
+        if (!page) throw new Error('landing section missing');
+        page.querySelectorAll('.lp-actions').forEach(box => {
+            box.innerHTML = '<a class="lp-btn lp-btn-primary" href="index.html">Open Draft Punk</a>';
+        });
+        page.querySelectorAll('[data-signed-out]').forEach(el => el.remove());
+        page.querySelectorAll('[onclick]').forEach(el => el.remove());
+        document.documentElement.classList.add('dp-open-landing');
+        document.body.appendChild(document.importNode(page, true));
+        const target = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+        if (target) target.scrollIntoView();
+    }).catch(() => { document.getElementById('aboutFallback').hidden = false; });
+    </script>
+</body>
+</html>

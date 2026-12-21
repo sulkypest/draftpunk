@@ -240,3 +240,21 @@ body.light-mode #authScreen.dp-landing {
     .dp-landing .lp-desk { margin-right: 36px; }
     .dp-landing .lp-phone { width: 30%; }
 }
+
+/* ── FAQs ── */
+.dp-landing .lp-top-link {
+    margin-left: auto; padding: 12px 0; font-family: var(--font-mono); font-size: 14px; font-weight: 700;
+    color: var(--ink); text-underline-offset: 4px;
+}
+.dp-landing .lp-faq {
+    width: 100%; max-width: 1120px; margin: 0 auto; box-sizing: border-box;
+    padding: 96px 24px; border-top: 1px solid var(--rule);
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr); gap: 32px 64px; align-items: start;
+}
+.dp-landing .lp-faq a { color: var(--purple-ink); text-underline-offset: 3px; }
+.dp-landing .lp-q { border-bottom: 1px solid var(--rule); }
+.dp-landing .lp-q summary { cursor: pointer; padding: 16px 0; font-size: 20px; font-weight: 600; line-height: 1.35; color: var(--ink); }
+.dp-landing .lp-q summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.dp-landing .lp-q p { font-size: 18px; line-height: 1.6; color: var(--ink-muted); margin: 0 0 16px; max-width: 34em; }
+.dp-landing a.lp-btn { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; text-decoration: none; }
+@media (max-width: 860px) { .dp-landing .lp-faq { grid-template-columns: 1fr; padding: 64px 20px; } }

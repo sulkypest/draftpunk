@@ -6,7 +6,7 @@
     <title>DRAFT PUNK</title>
     <link rel="icon" href="DRAFTPUNK.png" type="image/png">
     <link rel="stylesheet" href="style.css?v=20261210a">
-    <link rel="stylesheet" href="landing.css?v=20261123f">
+    <link rel="stylesheet" href="landing.css?v=20261221a">
     <script>
     // Decide the first screen before anything is drawn, using the same test
     // script.js applies after load: a signed-out visitor with no work in this
@@ -80,6 +80,7 @@
                     <button class="nav-dropdown-item" onclick="signOutUser(); toggleDataMenu()">⊖ SIGN OUT</button>
                 </div>
                 <div style="border-top:1px solid var(--border);margin:2px 0;"></div>
+                <a href="faq.html" class="nav-dropdown-item">HELP &amp; FAQS</a>
                 <a href="privacy.html" class="nav-dropdown-item">PRIVACY POLICY</a>
                 <a href="terms.html" class="nav-dropdown-item">TERMS OF SERVICE</a>
             </div>
@@ -94,6 +95,7 @@
         <header class="lp-top">
             <img src="DRAFTPUNK.png" alt="" class="lp-top-logo">
             <span class="lp-label">Draft Punk</span>
+            <a class="lp-top-link" href="#lpFaq">FAQs</a>
         </header>
 
         <section class="lp-hero">
@@ -105,7 +107,7 @@
                     <button class="lp-btn lp-btn-primary" onclick="dpOpenSignIn()">Sign in</button>
                     <button class="lp-btn lp-btn-secondary" onclick="skipAuth()">Continue without signing in</button>
                 </div>
-                <p class="lp-small">Sign in to back up and sync across devices. By continuing you agree to our
+                <p class="lp-small" data-signed-out>Sign in to back up and sync across devices. By continuing you agree to our
                     <a href="terms.html">Terms of Service</a> and <a href="privacy.html">Privacy Policy</a>.</p>
             </div>
             <div class="lp-hero-art" aria-hidden="true">
@@ -232,6 +234,23 @@
             <div class="lp-devices"><figure class="lp-desk"><span class="lp-desk-bar" aria-hidden="true"><i></i><i></i><i></i></span><img src="landing/desktop-record.webp?v=1" alt="The Writing Record: how much of the text was typed, on a computer" loading="lazy" width="1280" height="800"></figure><img class="lp-phone" src="landing/record.webp?v=3" alt="The Writing Record: how much of the text was typed, on a phone" loading="lazy" width="300" height="600"></div>
         </section>
 
+        <!-- Six of the answers from faq.html: keep them in step -->
+        <section class="lp-faq" id="lpFaq">
+            <div class="lp-copy">
+                <div class="lp-label">FAQs</div>
+                <h2 class="lp-display-m">Before you start.</h2>
+                <p class="lp-body"><a href="faq.html">See all the FAQs</a></p>
+            </div>
+            <div>
+                <details class="lp-q"><summary>Is it free?</summary><div><p>Yes. The full app is free for one project. If there’s demand for additional features, some of them may only be available to premium subscribers.</p></div></details>
+                <details class="lp-q"><summary>Do I need an account?</summary><div><p>No. You can choose <b>Continue without signing in</b> and start writing. Your work is then kept only in that browser on that device, with no backup, so clearing the browser’s data would delete it.</p><p>With an account, a copy is also kept online and your work follows you between devices. If you start without one, sign in later on the same browser and your work comes with you.</p></div></details>
+                <details class="lp-q"><summary>Who owns what I write?</summary><div><p>You do, all of it. Your writing isn’t sold, used for advertising or used to train AI.</p></div></details>
+                <details class="lp-q"><summary>Can anyone else read my work?</summary><div><p>Other users can’t see your chapters, notes, beats or characters. The exception is a chapter you choose to share, which the friend or group you share it with can read until you stop sharing it.</p></div></details>
+                <details class="lp-q"><summary>Can I bring in a story I’ve already started?</summary><div><p>Yes. At the bottom of the Write page, choose <b>Import story</b>. It reads Word (.docx), RTF, plain text and web page files, and shows you what it found before adding anything. From Google Docs, download your document as Word first.</p></div></details>
+                <details class="lp-q"><summary>How do I get my work out?</summary><div><p><b>Export story</b> on the Write page gives you a Word document, PDF or RTF, including a standard manuscript layout. <b>Backup</b> in the ··· menu saves everything on that device to a file you can restore later. It’s worth keeping your own copies of work that matters to you.</p></div></details>
+            </div>
+        </section>
+
         <section class="lp-closer">
             <h2 class="lp-display-m">Your writing. <mark>Tracked.</mark> Anywhere.</h2>
             <p class="lp-reading">Works in your browser on phone, tablet and computer, and adds to your home screen like an app. Your chapters are private to you, and you can export everything at any time.</p>
@@ -239,7 +258,7 @@
                 <button class="lp-btn lp-btn-primary" onclick="dpOpenSignIn()">Sign in</button>
                 <button class="lp-btn lp-btn-secondary" onclick="skipAuth()">Continue without signing in</button>
             </div>
-            <p class="lp-small"><a href="terms.html">Terms of Service</a> · <a href="privacy.html">Privacy Policy</a> · <a href="verify">Received a Writing Record? Check it</a></p>
+            <p class="lp-small"><a href="faq.html">FAQs</a> · <a href="terms.html">Terms of Service</a> · <a href="privacy.html">Privacy Policy</a> · <a href="verify">Received a Writing Record? Check it</a></p>
         </section>
     </div>
 
@@ -266,6 +285,7 @@
             <label class="field"><span class="field-label">DEADLINE <i>(OPTIONAL)</i></span>
             <input type="date" id="deadlineIn"></label>
             <button onclick="start()">START</button>
+            <button id="setupCancel" class="btn-secondary" onclick="location.href='index.html?dashboard'" style="display:none;">CANCEL, KEEP MY CURRENT BOOK OPEN</button>
         </div>
         <button class="install-btn hidden" onclick="installApp()" style="margin-top:14px;">+ ADD TO HOME SCREEN</button>
     </div>
@@ -448,6 +468,31 @@
         </div>
     </div>
 
+    <div id="projectLimitOverlay" class="overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="projectLimitTitle">
+        <div class="congrats-box" style="max-width:400px;width:90%;">
+            <h2 id="projectLimitTitle" style="color:var(--neon);margin-bottom:16px;">MORE PROJECTS: COMING SOON</h2>
+            <p style="font-size:1rem;line-height:1.6;margin:0 0 20px;">Draft Punk is free for one project, with everything the app does. Adding more projects isn’t available yet.</p>
+            <button id="projectLimitOk" onclick="closeProjectLimit()" style="width:100%;">BACK TO MY PROJECT</button>
+            <button id="projectLimitSignIn" class="btn-secondary" onclick="closeProjectLimit(); dpOpenSignIn()" style="width:100%;margin-top:8px;">ALREADY HAVE AN ACCOUNT? SIGN IN</button>
+            <p style="font-size:0.875rem;line-height:1.6;margin:20px 0 0;">Finished with this book? <button type="button" onclick="openStartOver()" style="background:none;border:none;color:var(--text);padding:8px 0;width:auto;font-size:inherit;letter-spacing:0;text-transform:none;text-decoration:underline;">Start over with a new one</button></p>
+        </div>
+    </div>
+
+    <div id="startOverOverlay" class="overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="soTitle">
+        <div class="congrats-box" style="max-width:460px;width:92%;max-height:88vh;overflow-y:auto;text-align:left;">
+            <h2 id="soTitle" tabindex="-1" style="outline:none;color:var(--neon);margin:0 0 16px;">START OVER WITH A NEW BOOK?</h2>
+            <p style="line-height:1.6;margin:0 0 12px;"><b id="soName"></b> (<span id="soWords"></span> words) will be set aside. <b>Nothing is deleted.</b> <span id="soWhere"></span></p>
+            <p style="line-height:1.6;margin:0 0 12px;">You won’t be able to write in it while it’s set aside. You can bring it back from PROJECTS, which sets the new book aside instead.</p>
+            <p style="line-height:1.6;margin:0 0 20px;">The new book starts from zero: words, level, bosses and buddies. Your daily streak carries on.</p>
+            <button id="soBackup" onclick="startOverBackup()" style="width:100%;">1. DOWNLOAD A BACKUP</button>
+            <p id="soStatus" role="status" style="line-height:1.5;margin:8px 0 16px;font-size:0.875rem;"></p>
+            <label class="field" for="soConfirm" style="display:block;margin-bottom:8px;">2. TYPE START OVER TO CONFIRM</label>
+            <input type="text" id="soConfirm" autocomplete="off" oninput="startOverRefresh()" style="width:100%;box-sizing:border-box;margin-bottom:16px;">
+            <button id="soGo" onclick="startOverContinue()" style="width:100%;">3. SET UP MY NEW BOOK</button>
+            <button id="soCancel" class="btn-secondary" onclick="closeStartOver()" style="width:100%;margin-top:8px;">CANCEL</button>
+        </div>
+    </div>
+
     <div id="bossZoomOverlay" class="overlay" onclick="closeBossZoom()">
         <div class="congrats-circle">
             <div style="font-size:0.75rem;letter-spacing:3px;color:var(--text-dim);margin-bottom:6px;">BOSS INTEL</div>
@@ -500,11 +545,12 @@
     <script src="buddy-data.js?v=20261123f"></script>
     <script src="tracker.js?v=20261123f"></script>
     <script src="chapter-store.js?v=20261208b"></script>
-    <script src="backup.js?v=20261208b"></script>
+    <script src="backup.js?v=20261221c"></script>
     <script src="fx.js?v=20261123f"></script>
-    <script src="script.js?v=20261123f"></script>
+    <script src="script.js?v=20261221c"></script>
+    <script src="start-over.js?v=20261221c"></script>
     <script src="data-merge.js?v=20261123f"></script>
-    <script type="module" src="sync.js?v=20261210a"></script>
+    <script type="module" src="sync.js?v=20261221b"></script>
     <script>
         if ('serviceWorker' in navigator) {
             navigator.serviceWorker.register('./sw.js');
