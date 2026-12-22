@@ -1,9 +1,9 @@
-const CACHE = 'draftpunk-v152';
+const CACHE = 'draftpunk-v153';
 
 const PRECACHE = [
     './',
     './index.html',
-    './style.css?v=20261221m',
+    './style.css?v=20261222a',
     './script.js',
     './fx.js',
     './sidebar.js',

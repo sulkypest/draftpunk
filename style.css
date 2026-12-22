@@ -1594,6 +1594,11 @@ body {
 .write-area h2,
 .write-area h3 { text-indent: 0; }
 
+/* Typed paragraphs are stored as <div>, Word Runner sprints as <p>. Browsers
+   add a gap around <p>, so remove it: every paragraph is spaced the same */
+.write-area p,
+#shareViewContent p { margin: 0; }
+
 .write-area h2 {
     font-family: var(--font-mono);
     font-size: 0.85rem;
@@ -2190,6 +2195,7 @@ body.record-page { display: block; padding: 0 16px 40px; }
 .ver-text { border: 1px solid var(--border); padding: 14px; max-height: 50vh; overflow-y: auto; background: var(--bg); }
 .ver-read.write-area { min-height: 0; border: none; padding: 0; outline: none; }
 .ver-text p { margin: 0 0 0.8em; font-size: 0.85rem; line-height: 1.6; }
+.ver-text .write-area p { margin: 0; font-size: inherit; line-height: inherit; }
 .ver-text ins { background: rgba(0, 160, 60, 0.18); text-decoration: underline; }
 .ver-text del { background: rgba(220, 0, 0, 0.15); text-decoration: line-through; }
 .ver-text .ver-add { border-left: 3px solid #1a9a4a; padding-left: 8px; }
