@@ -14,7 +14,7 @@
     const DEFAULTS = {
         format: 'docx', preset: 'manuscript', pageSize: 'A4',
         font: 'Times New Roman', size: 12, spacing: 2, paraStyle: 'indent', header: true, titlePage: true, newPage: true,
-        chapterTitles: 'asWritten', sceneHeadings: 'keep', firstPara: 'indent',
+        chapterTitles: 'asWritten', sceneHeadings: 'keep', firstPara: 'indent', quotes: 'asWritten',
         authorName: '', byline: '', contact: '', surname: ''
     };
 
@@ -129,13 +129,74 @@
         }
     }
 
+    // ── Quote marks ──────────────────────────────────────────────────────────
+    // Optional: make every quote mark and apostrophe curly, or every one
+    // straight, in the exported file. Works on the copy being exported; the
+    // chapters are never changed. Curly marks already in the text are kept.
+    //
+    // Letters dropped from the front of a word take an apostrophe, not an
+    // opening quote. SURE ones always do. MAYBE ones are also ordinary words
+    // that could open a line of dialogue in single quotes, so they only do
+    // when nothing later in the paragraph could close that quote.
+    const DROPPED_SURE  = /^(?:em|tis|twas|twere|twill|twould|til|n|\d\ds?)(?![\p{L}\p{N}])/iu;
+    const DROPPED_MAYBE = /^(?:cause|cos|cuz|bout|round|neath|kay|nother|ere|er|ers|im|is|imself|erself|ello|ow|ave|ad|as|ospital|ouse|ome|ead|ell)(?![\p{L}\p{N}])/iu;
+    function curlQuotes(s) {
+        let out = '', openDouble = false;
+        for (let i = 0; i < s.length; i++) {
+            const c = s[i];
+            if (c === '\u201C') openDouble = true;
+            if (c === '\u201D') openDouble = false;
+            if (c !== '"' && c !== "'") { out += c; continue; }
+            const prev = out.slice(-1), rest = s.slice(i + 1), next = rest[0] || '';
+            // Feet and inches (5'10") aren't quote marks: leave them straight
+            if (c === "'" && /\d/.test(prev) && /^\d/.test(rest)) { out += c; continue; }
+            if (c === '"' && /\d'\d{1,2}$/.test(out)) { out += c; continue; }
+            const spaceBefore = !prev || /\s/.test(prev), spaceAfter = !next || /\s/.test(next);
+            let opens;
+            if (spaceBefore && spaceAfter) opens = c === '"' && !openDouble;
+            else if (spaceAfter) opens = false;
+            else if (spaceBefore || /[(\[{\/\u201C\u2018]/.test(prev)) opens = true;
+            // After a dash: opening before a word, closing in "Wait\u2014"
+            else if (/[-\u2013\u2014]/.test(prev)) opens = /^(?:[\p{L}\p{N}\u2026]|\.\.)/u.test(rest);
+            else opens = false;
+            if (c === '"') { out += opens ? '\u201C' : '\u201D'; openDouble = opens; continue; }
+            if (opens && (DROPPED_SURE.test(rest) || (DROPPED_MAYBE.test(rest) && !/\S['\u2019](?![\p{L}\p{N}])/u.test(rest)))) opens = false;
+            out += opens ? '\u2018' : '\u2019';
+        }
+        return out;
+    }
+    function convertQuotes(s, mode) {
+        if (mode === 'curly') return curlQuotes(String(s));
+        if (mode === 'straight') return String(s).replace(/[\u2018\u2019\u201A\u201B\u02BC]/g, "'").replace(/[\u201C\u201D\u201E\u201F]/g, '"');
+        return s;
+    }
+    // A paragraph is converted as a whole, then handed back to its runs: a
+    // quote beside a change of formatting (say, before a word in italics) is
+    // judged by the text either side. Every mark is one character for one.
+    function convertRuns(runs, mode) {
+        if (mode !== 'curly' && mode !== 'straight') return runs;
+        const all = convertQuotes(runs.map(r => r.br ? '\n' : r.text).join(''), mode);
+        let at = 0;
+        return runs.map(r => {
+            const len = r.br ? 1 : r.text.length, text = all.slice(at, at + len);
+            at += len;
+            return r.br ? r : { ...r, text };
+        });
+    }
+    // Does this text use both kinds?
+    function mixesQuotes(chapters) {
+        const text = chapters.map(c => parseChapter(c.content).map(b => (b.runs || []).map(r => r.text || '').join('')).join('\n')).join('\n');
+        return /[\u2018\u2019\u201C\u201D]/.test(text) && /['"]/.test(text.replace(/\d'\d{1,2}"?/g, ''));
+    }
+
     // Build the whole document as a flat list the writers below can render
     function buildDoc(chapters, o) {
         const items = [];
         chapters.forEach((ch, idx) => {
-            items.push({ type: 'chapter', text: chapterHeading(ch.title || 'Untitled', idx + 1, o.chapterTitles), first: idx === 0 });
+            items.push({ type: 'chapter', text: convertQuotes(chapterHeading(ch.title || 'Untitled', idx + 1, o.chapterTitles), o.quotes), first: idx === 0 });
             let afterBreak = true;   // the next paragraph opens a chapter or scene
             parseChapter(ch.content).forEach(b => {
+                if (b.runs) b.runs = convertRuns(b.runs, o.quotes);
                 if (b.type === 'heading') {
                     if (o.sceneHeadings === 'remove') { afterBreak = true; return; }
                     if (o.sceneHeadings === 'break')  { items.push({ type: 'sceneBreak' }); afterBreak = true; return; }
@@ -532,6 +593,15 @@ ${body}
                 <p class="exp-note">Opening paragraphs are the first after a chapter title or scene heading.</p>
             </div>
 
+            <div class="exp-sec"><div class="exp-label">QUOTE MARKS AND APOSTROPHES</div>
+                <div class="exp-chips">
+                    ${opt('expQuotes', 'asWritten', 'AS WRITTEN', o.quotes)}
+                    ${opt('expQuotes', 'curly', 'ALL CURLY \u201C \u201D', o.quotes)}
+                    ${opt('expQuotes', 'straight', 'ALL STRAIGHT &quot; &quot;', o.quotes)}
+                </div>
+                <p class="exp-note" id="expQuotesNote" aria-live="polite"></p>
+            </div>
+
             <div class="exp-sec"><div class="exp-label">TITLE PAGE</div>
                 <label class="exp-check"><input type="checkbox" id="expTitlePage"${o.titlePage ? ' checked' : ''}> Include a title page</label>
                 <div id="expTitleFields" class="exp-grid">
@@ -557,6 +627,7 @@ ${body}
             font: $('expFont').value, size: Number($('expSize').value), spacing: Number($('expSpacing').value),
             paraStyle: $('expPara').value, header: $('expHeader').checked, newPage: $('expNewPage').checked,
             chapterTitles: $('expChTitles').value, sceneHeadings: $('expScenes').value, firstPara: $('expFirst').value,
+            quotes: ov.querySelector('input[name=expQuotes]:checked').value,
             pageSize: $('expPage').value, titlePage: $('expTitlePage').checked,
             authorName: $('expName').value, byline: $('expByline').value, contact: $('expContact').value, surname: $('expSurname').value
         });
@@ -575,6 +646,7 @@ ${body}
                 reading: 'For reading: Georgia 11pt, 1.15 spacing, indented paragraphs, chapters on new pages, no header.',
                 custom: ''
             };
+            const ids = selected();
             $('expPresetNote').textContent = pn[cur.preset];
             $('expCustom').style.display = cur.preset === 'custom' ? '' : 'none';
             if (cur.preset !== 'custom') {
@@ -582,8 +654,13 @@ ${body}
                 $('expFont').value = pr.font; $('expSize').value = pr.size; $('expSpacing').value = pr.spacing;
                 $('expPara').value = pr.paraStyle; $('expHeader').checked = pr.header; $('expNewPage').checked = pr.newPage;
             }
+            const mixed = chapters.some(c => ids.includes(c.id)) && mixesQuotes(chapters.filter(c => ids.includes(c.id)));
+            $('expQuotesNote').textContent = {
+                asWritten: mixed ? 'These chapters use both curly and straight marks. Choose one to make them match in the exported file.' : 'Left exactly as they are in your chapters.',
+                curly: 'Changes the exported file only, not your chapters. Worth a quick check for words that start with an apostrophe.',
+                straight: 'Changes the exported file only, not your chapters.'
+            }[cur.quotes];
             $('expTitleFields').style.display = cur.titlePage ? '' : 'none';
-            const ids = selected();
             const words = chapters.filter(c => ids.includes(c.id)).reduce((s, c) => s + (c.wordCount || 0), 0);
             $('expSummary').textContent = `${ids.length} of ${chapters.length} chapters · ${words.toLocaleString()} words`;
             $('expGo').disabled = !ids.length;
@@ -608,14 +685,17 @@ ${body}
             const eo = effective(raw);
             const ids = selected();
             const chosen = chapters.filter(c => ids.includes(c.id));
+            // The title page and header match the text
+            const docTitle = convertQuotes(title, eo.quotes);
+            ['authorName', 'byline', 'surname'].forEach(k => { eo[k] = convertQuotes(eo[k], eo.quotes); });
             const base = fileBase(title) + (chosen.length < chapters.length && chosen.length === 1 ? '_' + fileBase(chosen[0].title || 'chapter') : '');
             try {
                 if (eo.format === 'docx') {
-                    download(buildDocx(title, chosen, eo), base + '.docx');
+                    download(buildDocx(docTitle, chosen, eo), base + '.docx');
                 } else if (eo.format === 'rtf') {
-                    download(buildRtf(title, chosen, eo), base + '.rtf');
+                    download(buildRtf(docTitle, chosen, eo), base + '.rtf');
                 } else {
-                    const html = buildPrintHtml(title, chosen, eo);
+                    const html = buildPrintHtml(docTitle, chosen, eo);
                     const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
                     const w = window.open(url, '_blank');
                     if (!w) { download(new Blob([html], { type: 'text/html' }), base + '_print.html'); }
@@ -631,5 +711,5 @@ ${body}
     }
 
     window.exportStory = openDialog;
-    window.DPExport = { parseChapter, buildDoc, buildDocx, buildRtf, buildPrintHtml, effective, PRESETS, DEFAULTS };
+    window.DPExport = { convertQuotes, convertRuns, parseChapter, buildDoc, buildDocx, buildRtf, buildPrintHtml, effective, PRESETS, DEFAULTS };
 })();
