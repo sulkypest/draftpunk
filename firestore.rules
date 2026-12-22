@@ -251,6 +251,37 @@ service cloud.firestore {
         (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid));
     }
 
+    // Reactions to direct messages and shared chapters (Dec 2026). One small
+    // record per person per item, apart from the message or chapter itself.
+    // Seen only by the person reacting and whoever wrote the item. The same
+    // conditions as sending that writer a message, and the item must really
+    // have been sent to, or shared with, the person reacting.
+    match /reactions/{reactionId} {
+      function goodReaction() {
+        let r = request.resource.data;
+        let me = request.auth.uid;
+        return r.keys().hasOnly(['kind', 'from', 'ownerId', 'targetId', 'chapterId', 'reaction', 'createdAt'])
+          && r.from == me && r.ownerId != me
+          && r.reaction is string && r.reaction.matches('^[a-z]{1,12}$')
+          && r.createdAt is int
+          && socialOk(me) && canReceive(r.ownerId) && !hasBlocked(r.ownerId, me)
+          && me in get(/databases/$(database)/documents/users/$(r.ownerId)).data.get('friends', [])
+          && ((r.kind == 'message' && reactionId == 'm_' + r.targetId + '_' + me
+                && get(/databases/$(database)/documents/messages/$(r.targetId)).data.from == r.ownerId
+                && get(/databases/$(database)/documents/messages/$(r.targetId)).data.to == me)
+            || (r.kind == 'chapter' && reactionId == 'c_' + r.ownerId + '_' + r.chapterId + '_' + me
+                && get(/databases/$(database)/documents/shares/$(r.targetId)).data.ownerId == r.ownerId
+                && get(/databases/$(database)/documents/shares/$(r.targetId)).data.chapterId == r.chapterId
+                && me in get(/databases/$(database)/documents/shares/$(r.targetId)).data.sharedWith));
+      }
+      allow get, list: if request.auth != null
+                    && (resource.data.from == request.auth.uid || resource.data.ownerId == request.auth.uid);
+      allow create: if request.auth != null && goodReaction();
+      allow update: if request.auth != null && resource.data.from == request.auth.uid && goodReaction();
+      allow delete: if request.auth != null
+                    && (resource == null || resource.data.from == request.auth.uid || resource.data.ownerId == request.auth.uid);
+    }
+
     // Writing groups (group chat and group word counts). Only members can see
     // a group; only the creator can change it, except that any other member
     // may remove themselves. At most 12 members.
@@ -294,6 +325,32 @@ service cloud.firestore {
                       && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
         allow delete: if isAdmin() || request.auth != null
                       && (resource.data.from == request.auth.uid
+                          || get(/databases/$(database)/documents/groups/$(groupId)).data.ownerId == request.auth.uid);
+      }
+
+      // Reactions to group messages (Dec 2026): members see and give them, one
+      // each per message. Removable by whoever gave it, whoever wrote the
+      // message, or the group's creator.
+      match /reactions/{reactionId} {
+        function isMember() {
+          return request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
+        }
+        function goodGroupReaction() {
+          let r = request.resource.data;
+          return r.keys().hasOnly(['from', 'ownerId', 'messageId', 'reaction', 'createdAt'])
+            && r.from == request.auth.uid && r.ownerId != request.auth.uid
+            && reactionId == r.messageId + '_' + request.auth.uid
+            && r.reaction is string && r.reaction.matches('^[a-z]{1,12}$')
+            && r.createdAt is int
+            && socialOk(request.auth.uid) && isMember()
+            && get(/databases/$(database)/documents/groups/$(groupId)/messages/$(r.messageId)).data.from == r.ownerId;
+        }
+        allow read: if request.auth != null
+                    && (resource.data.from == request.auth.uid || resource.data.ownerId == request.auth.uid || isMember());
+        allow create: if request.auth != null && goodGroupReaction();
+        allow update: if request.auth != null && resource.data.from == request.auth.uid && goodGroupReaction();
+        allow delete: if request.auth != null
+                      && (resource == null || resource.data.from == request.auth.uid || resource.data.ownerId == request.auth.uid
                           || get(/databases/$(database)/documents/groups/$(groupId)).data.ownerId == request.auth.uid);
       }
     }

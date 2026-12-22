@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WRITING GROUPS</title>
     <link rel="icon" href="DRAFTPUNK.png" type="image/png">
-    <link rel="stylesheet" href="style.css?v=20261222a">
+    <link rel="stylesheet" href="style.css?v=20261222b">
     <script src="sentry.js?v=20261123g"></script>
     <link rel="manifest" href="manifest.json">
     <meta name="mobile-web-app-capable" content="yes">
@@ -109,6 +109,12 @@
                     <div id="sharedWithMeList" style="margin-top:10px;" hidden></div>
                 </div>
 
+                <!-- Reactions to my shared chapters: only shown when there are some -->
+                <div id="myReactionsSection" style="display:none;margin-bottom:30px;">
+                    <span style="font-size:0.75rem;letter-spacing:1px;color:var(--text-dim);">REACTIONS TO YOUR CHAPTERS</span>
+                    <div id="myReactionsList" style="margin-top:10px;"></div>
+                </div>
+
                 <!-- My groups -->
                 <div style="margin-bottom:30px;">
                     <div class="grp-section-head">
@@ -164,6 +170,7 @@
                 </div>
             </div>
             <div id="shareViewContent" style="flex:1;overflow-y:auto;margin-top:12px;font-size:0.9rem;line-height:1.8;text-align:left;border-top:1px solid var(--border);padding-top:12px;"></div>
+            <div id="swmReact" class="swm-fb" hidden></div>
             <div id="swmFeedback" class="swm-fb"></div>
         </div>
     </div>
@@ -176,10 +183,11 @@
     <script src="chapter-store.js?v=20261221j"></script>
     <script src="backup.js?v=20261221j"></script>
     <script src="friend-picker.js?v=20261123f"></script>
-    <script src="groups.js?v=20261123f"></script>
+    <script src="reactions.js?v=20261222r"></script>
+    <script src="groups.js?v=20261222s"></script>
     <script src="data-merge.js?v=20261123f"></script>
     <script src="tips.js?v=20261221m"></script>
-    <script type="module" src="sync.js?v=20261221k"></script>
+    <script type="module" src="sync.js?v=20261222r"></script>
     <script>
         if ('serviceWorker' in navigator) {
             navigator.serviceWorker.register('./sw.js');

@@ -1807,6 +1807,8 @@ window.dpEraseProject = async function(pid) {
         }
         for (const [ref, value] of rewrites) await setDoc(ref, value);
         await deleteInBatches(refs);
+        // Reactions to this project's shared chapters (never stops the rest)
+        for (const d of shared) if (d.data().projectId === pid) await clearReactions(query(collection(db, 'reactions'), where('ownerId', '==', uid), where('targetId', '==', d.id)));
 
         // 3. The project record. Saves are merged into the stored record, so
         //    each entry has to be removed by name.
@@ -2283,6 +2285,7 @@ async function deleteSocialData(uid) {
             await tryDo(async () => {
                 const msgs = await getDocs(collection(db, 'groups', g.id, 'messages'));
                 await deleteInBatches(msgs.docs.map(d => d.ref));
+                await clearReactions(collection(db, 'groups', g.id, 'reactions'));
                 await deleteDoc(doc(db, 'groups', g.id));
             });
         }
@@ -2292,7 +2295,10 @@ async function deleteSocialData(uid) {
             const mine = await getDocs(query(collection(db, 'groups', gid, 'messages'), where('from', '==', uid)));
             await deleteInBatches(mine.docs.map(d => d.ref));
         });
+        // Reactions I gave in the group, and reactions to my messages
+        for (const field of ['from', 'ownerId']) await clearReactions(query(collection(db, 'groups', gid, 'reactions'), where(field, '==', uid)));
     }
+    for (const field of ['from', 'ownerId']) await clearReactions(query(collection(db, 'reactions'), where(field, '==', uid)));
     for (const g of current) {
         if (g.ownerId !== uid) await tryDo(() => setDoc(doc(db, 'groups', g.id), { members: arrayRemove(uid) }, { merge: true }));
     }
@@ -2457,6 +2463,7 @@ window.deleteGroup = async function(groupId) {
     try {
         const msgs = await getDocs(collection(db, 'groups', groupId, 'messages'));
         await deleteInBatches(msgs.docs.map(d => d.ref));
+        await clearReactions(collection(db, 'groups', groupId, 'reactions'));
         await deleteDoc(doc(db, 'groups', groupId));
         return { success: true };
     } catch (err) { return { error: err.message }; }
@@ -2484,7 +2491,11 @@ window.sendGroupMessage = async function(groupId, body) {
 
 window.deleteGroupMessage = async function(groupId, messageId) {
     if (!currentUser) return { error: 'Not signed in.' };
-    try { await deleteDoc(doc(db, 'groups', groupId, 'messages', messageId)); return { success: true }; }
+    try {
+        await deleteDoc(doc(db, 'groups', groupId, 'messages', messageId));
+        await clearReactions(query(collection(db, 'groups', groupId, 'reactions'), where('messageId', '==', messageId)));
+        return { success: true };
+    }
     catch (err) { return { error: err.message }; }
 };
 
@@ -2630,6 +2641,7 @@ window.deleteMessage = async function(messageId) {
     if (!currentUser) return { error: 'Not signed in.' };
     try {
         await deleteDoc(doc(db, 'messages', messageId));
+        for (const field of ['from', 'ownerId']) await clearReactions(query(collection(db, 'reactions'), where(field, '==', currentUser.uid), where('targetId', '==', messageId)));
         return { success: true };
     } catch (err) {
         return { error: err.message };
@@ -2652,6 +2664,84 @@ function updateMessageBadge(count) {
     });
 }
 window.updateMessageBadge = updateMessageBadge;
+
+// ── Reactions ─────────────────────────────────────────────────────────────────
+// One small record per person per item, kept apart from what's being reacted
+// to: nothing here ever writes to a message, a share or a chapter.
+//   reactions/{id}: { kind: 'message'|'chapter', from, ownerId, targetId
+//     (message or share id), chapterId (chapters only), reaction, createdAt }
+//     Seen only by the person reacting and the writer of the message/chapter.
+//   groups/{id}/reactions/{messageId}_{uid}: { from, ownerId, messageId,
+//     reaction, createdAt }. Seen by the group.
+// ownerId is always who wrote the thing being reacted to. No names or titles
+// are stored; pages already have them.
+
+// Remove reactions left behind by something deleted. Never throws, so it can't
+// get in the way of the deletion itself.
+async function clearReactions(q) {
+    try { await deleteInBatches((await getDocs(q)).docs.map(d => d.ref)); }
+    catch (err) { console.warn('Reactions tidy-up skipped:', err); }
+}
+
+async function saveReaction(ref, reaction, record) {
+    if (!currentUser) return { error: 'Not signed in.' };
+    if (_suspended) return { error: 'Your account is suspended.' };
+    try {
+        if (reaction) await setDoc(ref, { ...record, from: currentUser.uid, reaction, createdAt: Date.now() });
+        else await deleteDoc(ref);
+        return { success: true };
+    } catch (err) { return { error: err.message }; }
+}
+// In each of these, no reaction (null) takes mine away.
+window.reactToMessage = async function(message, reaction) {
+    if (!currentUser) return { error: 'Not signed in.' };
+    return saveReaction(doc(db, 'reactions', `m_${message.id}_${currentUser.uid}`), reaction,
+        { kind: 'message', ownerId: message.from, targetId: message.id });
+};
+window.reactToGroupMessage = async function(groupId, message, reaction) {
+    if (!currentUser) return { error: 'Not signed in.' };
+    return saveReaction(doc(db, 'groups', groupId, 'reactions', `${message.id}_${currentUser.uid}`), reaction,
+        { ownerId: message.from, messageId: message.id });
+};
+// Keyed by chapter, not share, so a chapter that reached this reader twice
+// (directly and through a group) still gets one reaction from them.
+window.reactToChapter = async function(share, reaction) {
+    if (!currentUser) return { error: 'Not signed in.' };
+    return saveReaction(doc(db, 'reactions', `c_${share.ownerId}_${share.chapterId}_${currentUser.uid}`), reaction,
+        { kind: 'chapter', ownerId: share.ownerId, targetId: share.id, chapterId: share.chapterId });
+};
+
+// Live view of reactions I've given and reactions to my messages/chapters
+window.watchReactions = function(callback, onError) {
+    if (!currentUser) return () => {};
+    const uid = currentUser.uid, got = {};
+    const stops = ['from', 'ownerId'].map(field => onSnapshot(query(collection(db, 'reactions'), where(field, '==', uid)), snap => {
+        got[field] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        if (got.from && got.ownerId) callback([...got.from, ...got.ownerId]);
+    }, err => { if (onError) onError(err); }));
+    return () => stops.forEach(f => f());
+};
+window.watchGroupReactions = function(groupId, callback, onError) {
+    if (!currentUser) return () => {};
+    return onSnapshot(collection(db, 'groups', groupId, 'reactions'),
+        snap => callback(snap.docs.map(d => ({ id: d.id, ...d.data() }))), err => { if (onError) onError(err); });
+};
+// Chapter reactions for the Writing Groups page: { given, received } where
+// received entries carry the chapter and project titles from my own shares.
+window.getChapterReactions = async function() {
+    if (!currentUser) return { error: 'Not signed in.' };
+    try {
+        const uid = currentUser.uid;
+        const read = async field => (await getDocs(query(collection(db, 'reactions'), where(field, '==', uid)))).docs.map(d => d.data()).filter(r => r.kind === 'chapter');
+        const [given, received] = await Promise.all([read('from'), read('ownerId')]);
+        await loadBlocks();
+        if (received.length) {
+            const shares = new Map((await getDocs(query(collection(db, 'shares'), where('ownerId', '==', uid)))).docs.map(d => [d.id, d.data()]));
+            received.forEach(r => { const s = shares.get(r.targetId); if (s) { r.chapterTitle = s.chapterTitle; r.projectTitle = s.projectTitle; } });
+        }
+        return { given, received: received.filter(r => r.chapterTitle != null) };
+    } catch (err) { return { error: err.message }; }
+};
 
 // ── Chapter sharing ────────────────────────────────────────────────────────────
 
@@ -2732,6 +2822,7 @@ window.deleteShare = async function(shareId) {
     if (!currentUser) return { error: 'Not signed in.' };
     try {
         await deleteDoc(doc(db, 'shares', shareId));
+        await clearReactions(query(collection(db, 'reactions'), where('ownerId', '==', currentUser.uid), where('targetId', '==', shareId)));
         return { success: true };
     } catch (err) {
         return { error: err.message };

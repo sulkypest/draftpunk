@@ -207,6 +207,58 @@ await t('deleting a project: only that project leaves the record', async () => {
     if (JSON.stringify(Object.keys(d.draftPunkData.projects)) !== '["q"]' || d.draftPunkData.activeProjectId !== 'q' || d.notesData.p || !d.notesData.q) throw new Error(JSON.stringify(d));
 });
 
+
+// Reactions (Dec 2026)
+await seed();
+await env.withSecurityRulesDisabled(async ctx => {
+    const db = ctx.firestore(), put = (p, d) => setDoc(doc(db, p), d);
+    await put('messages/rm', { from: 'adult', to: 'teen', body: 'hi' });
+    await put('messages/rc', { from: 'adult', to: 'child', body: 'hi' });
+    await put('messages/rb', { from: 'adult', to: 'stranger2', body: 'hi' });
+    await put('shares/rs', { ownerId: 'adult', chapterId: 'ch1', sharedWith: ['teen', 'stranger'], content: 'words' });
+    await put('groups/rg', { ownerId: 'adult', members: ['adult', 'teen', 'stranger'], name: 'G' });
+    await put('groups/rg/messages/gm', { from: 'stranger', body: 'hi' });
+});
+const rxm = (me, target, more) => ({ kind: 'message', from: me, ownerId: 'adult', targetId: target, reaction: 'lol', createdAt: 1, ...more });
+const rxc = (me, more) => ({ kind: 'chapter', from: me, ownerId: 'adult', targetId: 'rs', chapterId: 'ch1', reaction: 'love', createdAt: 1, ...more });
+const rxg = (me, more) => ({ from: me, ownerId: 'stranger', messageId: 'gm', reaction: 'fire', createdAt: 1, ...more });
+const R = (who, path) => doc(as(who), path);
+await t('react to a message sent to me', () => assertSucceeds(setDoc(R('teen', 'reactions/m_rm_teen'), rxm('teen', 'rm'))));
+await t('change my reaction', () => assertSucceeds(setDoc(R('teen', 'reactions/m_rm_teen'), rxm('teen', 'rm', { reaction: 'like' }))));
+await t('can\'t react to a message sent to someone else', () => assertFails(setDoc(R('stranger', 'reactions/m_rm_stranger'), rxm('stranger', 'rm'))));
+await t('can\'t react as someone else', () => assertFails(setDoc(R('adult', 'reactions/m_rm_teen'), rxm('teen', 'rm'))));
+await t('can\'t have a second reaction to one message', () => assertFails(setDoc(R('teen', 'reactions/another'), rxm('teen', 'rm'))));
+await t('under-16 can\'t react', () => assertFails(setDoc(R('child', 'reactions/m_rc_child'), rxm('child', 'rc'))));
+await t('blocked writer can\'t react', () => assertFails(setDoc(R('stranger2', 'reactions/m_rb_stranger2'), rxm('stranger2', 'rb'))));
+await t('a reaction can\'t carry other text', () => assertFails(setDoc(R('teen', 'reactions/m_rm_teen'), rxm('teen', 'rm', { note: 'x' }))));
+await t('a reaction can\'t be a sentence', () => assertFails(setDoc(R('teen', 'reactions/m_rm_teen'), rxm('teen', 'rm', { reaction: 'you are awful' }))));
+await t('react to a chapter shared with me', () => assertSucceeds(setDoc(R('teen', 'reactions/c_adult_ch1_teen'), rxc('teen'))));
+await t('non-friend can\'t react to a chapter', () => assertFails(setDoc(R('stranger', 'reactions/c_adult_ch1_stranger'), rxc('stranger'))));
+await t('can\'t react to a chapter not shared with me', () => assertFails(setDoc(R('old', 'reactions/c_adult_ch1_old'), rxc('old'))));
+await t('writer can list reactions to their work', async () => { const s = await getDocs(query(collection(as('adult'), 'reactions'), where('ownerId', '==', 'adult'))); if (s.size !== 2) throw new Error('got ' + s.size); });
+await t('writer can list reactions to one share', () => assertSucceeds(getDocs(query(collection(as('adult'), 'reactions'), where('ownerId', '==', 'adult'), where('targetId', '==', 'rs')))));
+await t('other readers can\'t see them', () => assertFails(getDocs(query(collection(as('stranger'), 'reactions'), where('ownerId', '==', 'adult')))));
+await t('others can\'t remove a reaction', () => assertFails(deleteDoc(R('stranger', 'reactions/c_adult_ch1_teen'))));
+await t('I can remove mine', () => assertSucceeds(deleteDoc(R('teen', 'reactions/m_rm_teen'))));
+await t('removing one already gone is fine', () => assertSucceeds(deleteDoc(R('teen', 'reactions/m_rm_teen'))));
+await t('writer can clear reactions to their chapter', () => assertSucceeds(deleteDoc(R('adult', 'reactions/c_adult_ch1_teen'))));
+await t('reacting still doesn\'t let a reader change the chapter', () => assertFails(setDoc(R('teen', 'shares/rs'), { content: 'changed' }, { merge: true })));
+await t('group member can react', () => assertSucceeds(setDoc(R('teen', 'groups/rg/reactions/gm_teen'), rxg('teen'))));
+await t('can\'t react to my own group message', () => assertFails(setDoc(R('stranger', 'groups/rg/reactions/gm_stranger'), rxg('stranger'))));
+await t('outsider can\'t react in a group', () => assertFails(setDoc(R('old', 'groups/rg/reactions/gm_old'), rxg('old'))));
+await t('members see the group\'s reactions', () => assertSucceeds(getDocs(collection(as('adult'), 'groups/rg/reactions'))));
+await t('outsiders don\'t', () => assertFails(getDocs(collection(as('old'), 'groups/rg/reactions'))));
+await t('account deletion: find mine in a group', () => assertSucceeds(getDocs(query(collection(as('teen'), 'groups/rg/reactions'), where('from', '==', 'teen')))));
+await t('another member can\'t remove my group reaction', async () => {
+    await env.withSecurityRulesDisabled(ctx => updateDoc(doc(ctx.firestore(), 'groups/rg'), { members: ['adult', 'teen', 'stranger', 'old'] }));
+    await assertFails(deleteDoc(R('old', 'groups/rg/reactions/gm_teen')));
+});
+await t('group creator can remove one', () => assertSucceeds(deleteDoc(R('adult', 'groups/rg/reactions/gm_teen'))));
+await t('suspended writer can\'t react', async () => {
+    await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'suspended/teen'), { at: 1 }));
+    await assertFails(setDoc(R('teen', 'reactions/m_rm_teen'), rxm('teen', 'rm')));
+});
+
 console.log(`\n${n} passed, ${failed} failed`);
 await env.cleanup();
 process.exit(failed ? 1 : 0);

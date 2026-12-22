@@ -11,6 +11,7 @@
 //   READ   users/{uid}/private/data            (to see if the writer wrote today)
 //   READ   users/{uid}                         (fallback for the above, older accounts)
 //   READ   groups/{groupId}                    (member list for group chat alerts)
+//   READ   leaderboard/{uid}                   (username, for chapter reaction alerts)
 //   WRITE  users/{uid}/private/notifications   (only: lastReminderDate, and
 //                                               removing device tokens FCM says are dead)
 //   WRITE  signInCodes/{hash}, ops/emailDaily-*  (email sign-in codes; server-only)
@@ -172,6 +173,16 @@ exports.notifyChapterShare = onDocumentCreated('shares/{shareId}', async event =
     await Promise.all((s.sharedWith || []).map(uid =>
         notifySocial(uid, 'share', { from: s.ownerId, fromUsername: s.ownerUsername })
             .catch(err => logger.warn('Share notify failed', { uid, message: err.message }))));
+});
+
+// Reactions to shared chapters only: reactions to messages stay silent. Runs
+// when a reaction is first given, not when it's changed to another one.
+exports.notifyChapterReaction = onDocumentCreated('reactions/{reactionId}', async event => {
+    const r = event.data && event.data.data();
+    if (!r || r.kind !== 'chapter' || !r.from) return;
+    // Reactions hold no names; the leaderboard record has the username
+    const who = await db.collection('leaderboard').doc(r.from).get();
+    await notifySocial(r.ownerId, 'chapterReaction', { from: r.from, fromUsername: who.exists ? who.data().username : '' });
 });
 
 // ── Email sign-in codes ──────────────────────────────────────────────────────

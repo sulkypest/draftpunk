@@ -174,7 +174,7 @@ export async function renderNotificationSettings(container) {
     }
     if (state === 'available') {
         container.innerHTML = head + `
-            <p style="${small}">A daily nudge to write (only if you haven’t yet that day), plus alerts for messages, friend requests and shared chapters.</p>
+            <p style="${small}">A daily nudge to write (only if you haven’t yet that day), plus alerts for messages, friend requests, shared chapters and reactions to your chapters.</p>
             <button id="dpNotifyOn" style="width:100%;">🔔 TURN ON NOTIFICATIONS</button>${err}`;
         const btn = container.querySelector('#dpNotifyOn');
         btn.onclick = () => {

@@ -19,6 +19,10 @@ let _reads      = {};      // groupId -> time I last read it
 let _open       = null;    // { type: 'dm', uid } | { type: 'group', id }
 let _stopWatch  = null, _stopGroups = null;
 let _me         = null;
+let _rx         = null;    // reactions to and from me in direct messages (null: not available)
+let _groupRx    = {};      // groupId -> reactions in that group
+let _stopRx     = null;
+let _rxOpen     = null;    // id of the message whose reaction choices are showing
 let _pendingOpenGroup = null;
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
@@ -42,7 +46,9 @@ function stopAll() {
     if (_stopGroups) _stopGroups();
     Object.values(_groupStops).forEach(f => f());
     _groupStops = {};
-    _stopWatch = _stopGroups = null;
+    if (_stopRx) _stopRx();
+    _stopWatch = _stopGroups = _stopRx = null;
+    _rx = null; _groupRx = {};
 }
 
 document.addEventListener('dpAuthChanged', function(e) {
@@ -75,6 +81,8 @@ async function startWatching() {
     _reads = (window.getGroupReads ? await window.getGroupReads() : {}) || {};
     if (window.watchMessages) _stopWatch = window.watchMessages(list => { _all = list; refresh(); }, () => fallbackLoad());
     else fallbackLoad();
+    // If reactions can't be read, messages carry on without them
+    if (window.watchReactions) _stopRx = window.watchReactions(list => { _rx = list; if (_open) renderThread(); }, () => { _rx = null; });
     if (window.watchGroups) _stopGroups = window.watchGroups(onGroups, () => {});
 }
 
@@ -83,10 +91,12 @@ function onGroups(groups) {
     const ids = new Set(groups.map(g => g.id));
     groups.forEach(g => {
         if (_groupStops[g.id]) return;
-        _groupStops[g.id] = window.watchGroupMessages(g.id, list => { _groupMsgs[g.id] = list; refresh(); }, () => {});
+        const stopMsgs = window.watchGroupMessages(g.id, list => { _groupMsgs[g.id] = list; refresh(); }, () => {});
+        const stopRx = !window.watchGroupReactions ? () => {} : window.watchGroupReactions(g.id, list => { _groupRx[g.id] = list; if (_open && _open.id === g.id) renderThread(); }, () => { delete _groupRx[g.id]; });
+        _groupStops[g.id] = () => { stopMsgs(); stopRx(); };
     });
     Object.keys(_groupStops).forEach(id => {
-        if (!ids.has(id)) { _groupStops[id](); delete _groupStops[id]; delete _groupMsgs[id]; }
+        if (!ids.has(id)) { _groupStops[id](); delete _groupStops[id]; delete _groupMsgs[id]; delete _groupRx[id]; }
     });
     if (_open && _open.type === 'group' && !ids.has(_open.id)) closeThread();
     refresh();
@@ -219,6 +229,7 @@ window.createNewGroup = async function() {
 
 // ── Open a conversation ───────────────────────────────────────────────────────
 function showThreadView() {
+    _rxOpen = null;
     document.getElementById('convListView').style.display = 'none';
     document.getElementById('threadView').style.display   = '';
     document.getElementById('composeMsg').textContent = '';
@@ -283,6 +294,11 @@ function renderThread(scrollToEnd) {
     const box = document.getElementById('threadMessages');
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
     const isOwner = isGroup && group.ownerId === _me;
+    const allRx = !window.DPReactions ? null : isGroup ? _groupRx[_open.id] : _rx;
+    const mayReact = !!allRx && (isGroup || !!friend) && !(window.dpIsSuspended && window.dpIsSuspended());
+    const nameOf = uid => uid === _me ? 'You' : (isGroup ? (group.memberNames || {})[uid] || 'Someone who has left' : title);
+    const focused = box.contains(document.activeElement) && document.activeElement.closest('[data-msg]');
+    const focusKey = focused && { msg: focused.dataset.msg, rx: document.activeElement.dataset.rx, cls: document.activeElement.classList[0] };
     if (!msgs.length) {
         box.innerHTML = '<div class="lb-empty">NO MESSAGES YET — SAY HELLO</div>';
     } else {
@@ -295,12 +311,21 @@ function renderThread(scrollToEnd) {
             const canDelete = mine || isOwner;
             const delTitle = isGroup ? 'Delete for everyone in the group' : 'Delete for both of you';
             const status = mine && !isGroup ? (m.read ? ' · Read' : ' · Sent') : '';
-            html += `<div class="msg-bubble-row ${mine ? 'mine' : 'theirs'}">
+            const rx = (allRx || []).filter(r => (isGroup ? r.messageId : r.kind === 'message' && r.targetId) === m.id);
+            const canReact = mayReact && !mine;
+            const myRx = (rx.find(r => r.from === _me) || {}).reaction;
+            const id = escapeAttr(m.id), rxOpen = _rxOpen === m.id;
+            const chips = !allRx ? '' : DPReactions.chips(rx, _me, code => canReact ? `pickReaction('${id}', '${code}')` : `toggleReactions('${id}')`);
+            html += `<div class="msg-bubble-row ${mine ? 'mine' : 'theirs'}" data-msg="${id}">
                 <div class="msg-bubble">
                     ${showName ? `<div class="msg-sender">${escapeHtml(m.fromUsername || (group.memberNames || {})[m.from] || '?')}</div>` : ''}
                     ${m.about && m.about.kind === 'chapter' ? `<div class="msg-about">FEEDBACK ON “${escapeHtml(m.about.chapterTitle || '')}”${m.about.projectTitle ? ' · ' + escapeHtml(m.about.projectTitle) : ''}</div>` : ''}
                     <div class="msg-text">${linkify(m.body)}</div>
+                    ${chips ? `<div class="rx-chips">${chips}</div>` : ''}
+                    ${rxOpen && canReact ? DPReactions.picker(myRx, code => `pickReaction('${id}', '${code}')`) : ''}
+                    ${rxOpen && chips ? `<div class="rx-who">${DPReactions.who(rx, nameOf)}</div>` : ''}
                     <div class="msg-meta">
+                        ${canReact ? `<button type="button" class="rx-add" onclick="toggleReactions('${id}')" aria-expanded="${rxOpen}" title="React" aria-label="React to this message">☺+</button>` : ''}
                         <span>${escapeHtml(timeOnly(m.createdAt))}${status}</span>
                         ${canDelete ? `<button class="msg-del" onclick="doDeleteMessage('${escapeAttr(m.id)}')" title="${delTitle}" aria-label="${delTitle}">✕</button>` : ''}
                         ${!mine ? `<button class="msg-del" onclick="reportMessage('${escapeAttr(m.id)}')" title="Report this message" aria-label="Report this message">⚑</button>` : ''}
@@ -310,6 +335,12 @@ function renderThread(scrollToEnd) {
             lastFrom = m.from;
         });
         box.innerHTML = html;
+        // The thread is redrawn on every change: put keyboard focus back
+        if (focusKey) {
+            const row = box.querySelector(`[data-msg="${CSS.escape(focusKey.msg)}"]`);
+            const el = row && ((focusKey.rx && row.querySelector(`.${focusKey.cls}[data-rx="${focusKey.rx}"]`)) || row.querySelector('.rx-add') || row.querySelector('.rx-chip'));
+            if (el) el.focus({ preventScroll: true });
+        }
     }
     if (scrollToEnd || atBottom) box.scrollTop = box.scrollHeight;
 
@@ -467,6 +498,32 @@ window.replyKey = function(e) {
 window.updateCharCount = function(el) {
     const count = document.getElementById('composeCharCount');
     if (count) count.textContent = el.value.length + ' / 500';
+};
+
+// ── Reactions ─────────────────────────────────────────────────────────────────
+window.toggleReactions = function(id) {
+    _rxOpen = _rxOpen === id ? null : id;
+    renderThread();
+    const row = document.querySelector(`#threadMessages [data-msg="${CSS.escape(id)}"]`);
+    if (_rxOpen && row) row.scrollIntoView({ block: 'nearest' });
+};
+// Choosing the one I've already given takes it away
+let _rxBusy = false;
+window.pickReaction = async function(id, code) {
+    if (_rxBusy || !_open) return;
+    const gid = _open.type === 'group' ? _open.id : null;
+    const m = (gid ? _groupMsgs[gid] || [] : _all).find(x => x.id === id);
+    if (!m) return;
+    const mine = (gid ? _groupRx[gid] || [] : _rx || []).find(r => r.from === _me && (gid ? r.messageId : r.targetId) === id);
+    const next = mine && mine.reaction === code ? null : code;
+    const status = document.getElementById('composeMsg');
+    status.textContent = '';
+    _rxOpen = null; _rxBusy = true;
+    renderThread();
+    try {
+        const r = await (gid ? window.reactToGroupMessage(gid, m, next) : window.reactToMessage(m, next));
+        if (!r || !r.success) { status.style.color = '#ff4500'; status.textContent = 'COULD NOT SAVE YOUR REACTION'; }
+    } finally { _rxBusy = false; }
 };
 
 // ── Deleting ──────────────────────────────────────────────────────────────────

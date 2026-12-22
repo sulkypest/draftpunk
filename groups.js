@@ -58,6 +58,7 @@ function loadAll() {
     loadPendingRequests();
     loadFriends();
     loadSharedWithMe();
+    loadReactions();
     loadLeaderboard();
     loadMyGroups();
 }
@@ -254,6 +255,9 @@ async function loadFriends() {
     const q = searchVal ? searchVal.value.trim().toUpperCase() : '';
     const filtered = q ? _friendsData.filter(u => u.username.toUpperCase().includes(q)) : _friendsData;
     renderFriends(filtered);
+    // Reactions need to know who's a friend, and their names
+    renderMyChapterReactions();
+    renderShareReact();
 }
 
 // ── Add friend ────────────────────────────────────────────────────────────────
@@ -480,7 +484,77 @@ window.viewShare = function(shareId) {
     window.markSharesSeen({ [k]: _shareReads.seen[k] }, now);
     renderSharedWithMe();
     swmFeedbackReset(share);
+    renderShareReact();
 };
+
+// ── Reactions to shared chapters ─────────────────────────────────────────────
+// Only the writer and the person reacting see one. Friends only, like written
+// feedback; for anyone else the note under the chapter already says so.
+let _chapterRx = null;      // { given, received }, or null if not available
+async function loadReactions() {
+    const r = window.getChapterReactions ? await window.getChapterReactions() : null;
+    _chapterRx = r && !r.error ? r : null;
+    renderMyChapterReactions();
+    renderShareReact();
+}
+// A notification tapped while this page is already open only changes the address
+window.addEventListener('hashchange', () => { if (location.hash === '#reactions') loadReactions(); });
+function renderShareReact(message) {
+    const bar = document.getElementById('swmReact'), share = _swmFeedbackShare;
+    if (!bar) return;
+    const ok = share && _chapterRx && (_friendsData || []).some(f => f.uid === share.ownerId)
+        && !document.body.classList.contains('dp-under-min') && !(window.dpIsSuspended && window.dpIsSuspended());
+    bar.hidden = !ok;
+    if (!ok) { bar.innerHTML = ''; return; }
+    const mine = _chapterRx.given.find(r => r.ownerId === share.ownerId && r.chapterId === share.chapterId);
+    const had = bar.contains(document.activeElement) && document.activeElement.dataset.rx;
+    bar.innerHTML = DPReactions.picker(mine && mine.reaction, code => `pickChapterReaction('${code}')`, true) +
+        `<p class="rx-note" role="status">${esc(message || (mine ? 'ONLY ' + share.ownerUsername + ' CAN SEE THIS. TAP AGAIN TO REMOVE IT.' : ''))}</p>`;
+    if (had) bar.querySelector(`[data-rx="${had}"]`).focus();
+}
+let _chapterRxBusy = false;
+window.pickChapterReaction = async function(code) {
+    const share = _swmFeedbackShare;
+    if (!share || !_chapterRx || _chapterRxBusy) return;
+    const before = _chapterRx.given;
+    const same = r => r.ownerId === share.ownerId && r.chapterId === share.chapterId;
+    const mine = before.find(same);
+    const next = mine && mine.reaction === code ? null : code;
+    // Show it straight away; put it back if it doesn't save
+    _chapterRx.given = before.filter(r => !same(r)).concat(next ? [{ ownerId: share.ownerId, chapterId: share.chapterId, reaction: next }] : []);
+    _chapterRxBusy = true;
+    renderShareReact();
+    let r = null;
+    try { r = await window.reactToChapter(share, next); } finally { _chapterRxBusy = false; }
+    if (r && r.success) return;
+    if (_chapterRx) _chapterRx.given = before;
+    renderShareReact('COULD NOT SAVE YOUR REACTION');
+};
+
+// What friends thought of my chapters. Hidden until there's something to show.
+function renderMyChapterReactions() {
+    const section = document.getElementById('myReactionsSection');
+    if (!section) return;
+    const list = _chapterRx ? DPReactions.visible(_chapterRx.received) : [];
+    section.style.display = list.length ? '' : 'none';
+    const chapters = new Map();
+    list.forEach(r => {
+        const c = chapters.get(r.chapterId) || { title: r.chapterTitle, project: r.projectTitle, at: 0, list: [] };
+        c.list.push(r); c.at = Math.max(c.at, r.createdAt || 0);
+        chapters.set(r.chapterId, c);
+    });
+    const nameOf = uid => ((_friendsData || []).find(f => f.uid === uid) || {}).username || 'A writer';
+    document.getElementById('myReactionsList').innerHTML = [...chapters.values()].sort((a, b) => b.at - a.at).map(c => `<div class="rx-chapter">
+        <div class="rx-chapter-name">${esc(c.title)} <span class="swm-meta">${esc(c.project)} · ${swmAgo(c.at)}</span></div>
+        <div class="rx-who">${DPReactions.who(c.list, nameOf)}</div>
+    </div>`).join('');
+    // Arriving from a notification: bring this section into view, once. Other
+    // sections above it load at their own pace, so wait for them to settle.
+    if (list.length && location.hash === '#reactions') {
+        history.replaceState(null, '', location.pathname + location.search);
+        setTimeout(() => section.scrollIntoView({ block: 'start' }), 800);
+    }
+}
 
 // ── Feedback on a shared chapter → the writer's message inbox ────────────────
 // Direct messages only reach someone who has you as a friend (database rules),

@@ -145,6 +145,8 @@ function socialMessage(kind, info) {
             return { title: 'FRIEND REQUEST', body: `${who} wants to be writing buddies.`, url: 'groups.html', tag: 'friend-requests' };
         case 'share':
             return { title: 'CHAPTER SHARED', body: `${who} shared a chapter with you.`, url: 'groups.html', tag: 'share-' + (info.from || '') };
+        case 'chapterReaction':
+            return { title: 'CHAPTER REACTION', body: `${who} reacted to a chapter you shared.`, url: 'groups.html#reactions', tag: 'reaction-' + (info.from || '') };
         default:
             return null;
     }
