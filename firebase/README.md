@@ -4,7 +4,7 @@ Everything that runs on Firebase's side (rather than in the browser) lives here.
 
 | Path | What it is |
 |---|---|
-| `functions/` | Cloud Functions, codebase **`draftpunk`**: daily writing reminder + alerts for messages, group chat, friend requests and shared chapters |
+| `functions/` | Cloud Functions, codebase **`draftpunk`**: daily writing reminder + alerts for messages, group chat, friend requests, shared chapters and chapter reactions |
 | `../firestore.rules` | Firestore security rules (still at the repo root; deployed separately, see the header of that file) |
 
 The notifications need **no rules change**. They only use `users/{uid}/private/notifications`, which the existing owner-only `private` rule already covers.
@@ -14,7 +14,7 @@ The notifications need **no rules change**. They only use `users/{uid}/private/n
 - **`dailyWritingReminder`** runs every 15 minutes. It sends a writer one reminder a day, at the time they chose in their own time zone (7pm by default, settable from 8am to 9:45pm), only if they haven't written that day. If a streak would end at midnight, the message says so.
 - **Quiet hours:** nothing is ever sent between 10pm and 8am in the writer's own time zone. Social alerts that happen overnight aren't sent; the in-app badges still show them.
 - **Turning it on:** after a writer saves words, a small one-tap "Daily nudge?" bar appears once. Tapping it switches everything on with the defaults, and the settings live in Account. "Not now" (or ignoring it) means it isn't offered again for 30 days. It never appears where it can't work: iPhone/iPad outside the Home Screen app, blocked notifications, or already on.
-- **`notifyDirectMessage` / `notifyGroupMessage` / `notifyFriendRequest` / `notifyChapterShare`** run when one of those is created and notify the recipient(s). They never include message text or chapter titles, because notifications can appear on a lock screen.
+- **`notifyDirectMessage` / `notifyGroupMessage` / `notifyFriendRequest` / `notifyChapterShare` / `notifyChapterReaction`** run when one of those is created and notify the recipient(s). They never include message text or chapter titles, because notifications can appear on a lock screen.
 - **Data written:** only `lastReminderDate`, plus removing device tokens that Firebase reports as dead. Projects, chapters and word counts are never touched.
 
 ## One-off setup (in this order)
@@ -102,7 +102,7 @@ Logs: Firebase console → Functions → (function) → Logs, or `firebase funct
 ## Turning it off
 
 - **Hide it from users:** set `VAPID_KEY` back to `''` in `push.js`.
-- **Stop sending:** `firebase functions:delete dailyWritingReminder notifyDirectMessage notifyGroupMessage notifyFriendRequest notifyChapterShare --project draft-punk-a0735`
+- **Stop sending:** `firebase functions:delete dailyWritingReminder notifyDirectMessage notifyGroupMessage notifyFriendRequest notifyChapterShare notifyChapterReaction --project draft-punk-a0735`
 
 ## Cost
 

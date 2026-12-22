@@ -2883,3 +2883,30 @@ body.dp-suspended { padding-bottom: 64px; }
     background: transparent; color: var(--text-dim);
 }
 .dp-tip-actions .dp-tip-ok { border-color: var(--neon); color: var(--neon); }
+
+/* ── Reactions (messages and shared chapters) ── */
+.rx-emoji { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: 1.05rem; line-height: 1; letter-spacing: 0; }
+.rx-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.rx-chip, .rx-choice, .rx-add {
+    width: auto !important; min-width: 0 !important; margin: 0 !important; background: transparent !important;
+    color: var(--text) !important; cursor: pointer; line-height: 1 !important;
+}
+.rx-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 28px !important; padding: 3px 8px !important; border: 1px solid var(--border) !important; font-size: 0.75rem; letter-spacing: 0; }
+.rx-chip.rx-mine { border-color: var(--neon) !important; }
+.rx-picker { display: grid; grid-template-columns: repeat(6, minmax(34px, 40px)); gap: 4px; margin-top: 8px; }
+.rx-choice { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 40px !important; padding: 6px 2px !important; border: 1px solid var(--border) !important; }
+.rx-choice .rx-emoji { font-size: 1.3rem; }
+.rx-choice[aria-pressed="true"] { border-color: var(--neon) !important; box-shadow: inset 0 0 0 1px var(--neon); }
+.rx-word { font-size: 0.65rem; letter-spacing: 1px; }
+.rx-picker-words { grid-template-columns: repeat(6, 1fr); margin-top: 0; gap: 6px; }
+@media (max-width: 480px) { .rx-picker-words { grid-template-columns: repeat(3, 1fr); } }
+.rx-add { min-height: 28px !important; padding: 0 8px !important; border: none !important; color: inherit !important; font-size: 0.85rem; letter-spacing: 0; margin-right: auto !important; }
+@media (pointer: coarse) { .rx-add, .rx-chip { min-height: 36px !important; } }
+@media (hover: hover) { .rx-chip:hover, .rx-choice:hover { border-color: var(--neon) !important; } .rx-add:hover { color: var(--text) !important; } }
+.rx-who { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 0.75rem; color: var(--text-dim); text-transform: none; }
+.rx-who-one { display: inline-flex; align-items: center; gap: 5px; overflow-wrap: anywhere; }
+.rx-note { font-size: 0.7rem; letter-spacing: 1px; color: var(--text-dim); margin: 6px 0 0; min-height: 1.2em; }
+.rx-chapter { border: 1px solid var(--border); padding: 10px 12px; margin-bottom: 6px; }
+.rx-chapter-name { font-size: 0.8rem; font-weight: 900; letter-spacing: 1px; }
+.rx-chapter-name .swm-meta { font-weight: 400; }
+.rx-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

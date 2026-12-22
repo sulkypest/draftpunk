@@ -66,6 +66,10 @@ test('social messages never include message text, and skip the sender in groups'
     const g = lib.socialMessage('group', { from: 'u1', fromUsername: 'ross', groupId: 'g 1', groupName: 'Night Owls' });
     assert.strictEqual(g.title, 'NIGHT OWLS');
     assert.strictEqual(g.url, 'messages.html#group=g%201');
+    const r = lib.socialMessage('chapterReaction', { from: 'u1', fromUsername: 'ross', chapterTitle: 'SECRET PLOT', reaction: 'sob' });
+    assert.ok(r.body.startsWith('@ross') && !/SECRET|sob/.test(JSON.stringify(r)));
+    assert.strictEqual(r.url, 'groups.html#reactions');
+    assert.ok(lib.socialMessage('chapterReaction', { from: 'u1' }).body.startsWith('Someone'));
     assert.deepStrictEqual(lib.groupRecipients({ members: ['u1', 'u2', 'u3', 'u2'] }, 'u1'), ['u2', 'u3']);
 });
 
