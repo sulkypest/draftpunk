@@ -280,10 +280,7 @@ window.addWords = function() {
 
     // ── Buddy found ───────────────────────────────────────────────────────────
     ev.buddies.forEach(buddyFile => {
-        const overlayImg = document.getElementById('newBuddySprite');
-        if (overlayImg) overlayImg.src = `buddies/${buddyFile}`;
-        document.getElementById('buddyOverlay').style.display = 'flex';
-        if (window.SFX) SFX.buddyRescued();
+        if (window.DPBuddyReveal) DPBuddyReveal.show({ file: buddyFile });
     });
 
     const sprite = document.getElementById('bossSprite');
@@ -797,6 +794,12 @@ window.toggleBuddyBinder = function() {
     setBinder(open);
 };
 
+// SEE BINDER on a new buddy's card (buddy-reveal.js), and index.html#buddies
+window.dpShowBinder = function() {
+    if (document.getElementById('buddyBinder').hidden) toggleBuddyBinder();
+    document.getElementById('buddies').scrollIntoView({ block: 'start', behavior: window.DPFx && DPFx.reduced() ? 'auto' : 'smooth' });
+};
+
 // A buddy in the collection hops now and then
 let _buddyHopTimer = null;
 function startBuddyHops() {
@@ -819,7 +822,6 @@ window.showGrenade = function() {
 window.closeGrenade      = function() { document.getElementById('grenadeOverlay').style.display = 'none'; };
 window.closeLevelUp      = function() { document.getElementById('levelUpOverlay').style.display = 'none'; };
 window.closeOverlay      = function() { document.getElementById('levelOverlay').style.display = 'none'; };
-window.closeBuddyOverlay = function() { document.getElementById('buddyOverlay').style.display = 'none'; };
 
 window.showBossZoom = function() {
     const progress   = state.goal > 0 ? (state.total / state.goal) * 100 : 0;
@@ -956,6 +958,11 @@ window.showDashboard = function() {
         setTimeout(() => dashReplay(seenBefore, { gainLabel: true }), 450);
     }
     startBuddyHops();
+    // SEE BINDER on a new buddy's card in Word Runner or WRITE. Once only.
+    if (location.hash === '#buddies') {
+        history.replaceState(null, '', location.pathname + location.search);
+        setTimeout(window.dpShowBinder, 300);
+    }
     initGraph();
 };
 

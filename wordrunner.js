@@ -41,6 +41,14 @@ function countRescuedInTier(tier) {
     return count;
 }
 
+function projectInventory() {
+    try {
+        const dp = JSON.parse(localStorage.getItem('draftPunkData') || '{}');
+        const p = dp.projects && dp.projects[dp.activeProjectId];
+        return p && Array.isArray(p.inventory) ? p.inventory : [];
+    } catch (e) { return []; }
+}
+
 function getRandomBuddyForTier(tier) {
     const available = [];
     for (let i = tier.buddyRange[0]; i <= tier.buddyRange[1]; i++) {
@@ -48,6 +56,11 @@ function getRandomBuddyForTier(tier) {
         if (!wrState.rescued.includes(f)) available.push(f);
     }
     if (available.length === 0) return null;
+    // Chase a buddy this project doesn't have yet (some are found by words
+    // written), so a rescue adds someone new to the binder whenever it can
+    const inv = projectInventory();
+    const fresh = available.filter(f => !inv.includes(f));
+    if (fresh.length) return fresh[Math.floor(Math.random() * fresh.length)];
     return available[Math.floor(Math.random() * available.length)];
 }
 
@@ -57,8 +70,9 @@ function updateBuddyProgress(words) {
     const grayscale = Math.round((1 - pct) * 100);
     const brightness = 0.4 + pct * 0.6;
     const glow = Math.round(pct * 20);
-    document.getElementById('wrBuddySprite').style.filter =
-        `grayscale(${grayscale}%) brightness(${brightness}) drop-shadow(0 0 ${glow}px var(--neon))`;
+    const look = `grayscale(${grayscale}%) brightness(${brightness}) drop-shadow(0 0 ${glow}px var(--neon))`;
+    document.getElementById('wrBuddySprite').style.filter = look;
+    document.getElementById('runBuddy').style.filter = look;
 }
 
 function renderTierGrid() {
@@ -75,6 +89,22 @@ function renderTierGrid() {
         </div>`;
     }).join('');
 }
+
+// Who's been rescued from this tier, and who's still to find (silhouettes)
+function renderTierShelf(tier) {
+    const shelf = document.getElementById('tierShelf');
+    let html = '';
+    for (let i = tier.buddyRange[0]; i <= tier.buddyRange[1]; i++) {
+        const f = `buddy${i}.png`;
+        html += wrState.rescued.includes(f)
+            ? `<li><button type="button" onclick="showRescued('${f}')" aria-label="${escHtml(DPBuddyReveal.info(f).name)}"><img src="buddies/${f}" alt=""></button></li>`
+            : `<li class="bd-locked" aria-hidden="true"><img src="buddies/${f}" alt=""></li>`;
+    }
+    shelf.innerHTML = html;
+}
+window.showRescued = function(f) {
+    DPBuddyReveal.show({ file: f, head: 'RESCUED', quiet: true, now: true, owned: projectInventory().includes(f) });
+};
 
 window.selectTier = function(idx) {
     if (sprint.active) return;
@@ -93,6 +123,8 @@ window.selectTier = function(idx) {
     document.getElementById('tierBuddyStatus').innerText = allDone
         ? `ALL ${total} BUDDIES RESCUED FROM THIS TIER`
         : `${rescued} of ${total} buddies rescued`;
+    renderTierShelf(tier);
+    document.getElementById('wrRescuedLink').classList.add('hidden');
 
     if (selectedBuddy) {
         document.getElementById('wrBuddySprite').src = `buddies/${selectedBuddy}`;
@@ -108,13 +140,87 @@ window.selectTier = function(idx) {
 };
 
 // ── Unsaved sprint text ───────────────────────────────────────────────────────
-// Sprint words live only in the box on this page until they're added to
-// WRITE, so the page guards them: starting a new sprint or leaving asks first.
+// Sprint words live only on this page until they're added to WRITE, so the
+// page guards them: starting a new sprint or leaving asks first, and a copy is
+// kept on this device as they're typed. If the page closes, reloads or
+// crashes, the copy is put back the next time Word Runner opens.
 let sprintSaved = false;
+let sprintEditor = null;      // sprint-editor.js, set up when the page loads
 
-function sprintTextEl() { return document.getElementById('sprintText'); }
-function sprintWords()  { return countWords(sprintTextEl().value); }
-function hasUnsavedSprint() { return !sprintSaved && sprintTextEl().value.trim().length > 0; }
+function sprintWords()  { return sprintEditor.words(); }
+function hasUnsavedSprint() { return !sprintSaved && !!sprintEditor && !sprintEditor.isEmpty(); }
+
+// One kept copy per account on this device, so one writer's words are never
+// shown to another. Words written before signing in stay with 'guest' until a
+// signed-in writer on this device opens Word Runner.
+const DRAFT_KEY = 'dpSprintDraft_';
+let draftId = '';
+let draftTimer = null;
+function draftKeyNow() { return DRAFT_KEY + (localStorage.getItem('dpUserId') || 'guest'); }
+function readDraft(key) {
+    try { const d = JSON.parse(localStorage.getItem(key) || 'null'); return d && d.html ? d : null; } catch (e) { return null; }
+}
+function keepDraftSoon() { if (!draftTimer) draftTimer = setTimeout(keepDraft, 600); }
+function keepDraft() {
+    clearTimeout(draftTimer); draftTimer = null;
+    if (sprintSaved || !sprintEditor || sprintEditor.isEmpty()) return;
+    const note = document.getElementById('sprintKept');
+    try {
+        localStorage.setItem(draftKeyNow(), JSON.stringify({
+            id: draftId, html: sprintEditor.html(), stats: sprintEditor.stats(), at: Date.now(),
+            // A target already reached is honoured if the page closes before the end
+            won: sprint.active && sprint.reached ? { custom: sprint.isCustom, target: sprint.target, buddy: sprint.isCustom ? null : selectedBuddy } : null
+        }));
+        note.textContent = 'KEPT ON THIS DEVICE';
+    } catch (e) {
+        note.textContent = 'NOT KEPT: DEVICE FULL';
+    }
+}
+// Only ever removes the copy of the sprint in hand
+function dropDraft() {
+    clearTimeout(draftTimer); draftTimer = null;
+    [draftKeyNow(), DRAFT_KEY + 'guest'].forEach(k => { const d = readDraft(k); if (d && d.id === draftId) localStorage.removeItem(k); });
+}
+function bringBackDraft() {
+    let key = draftKeyNow(), d = readDraft(key);
+    if (!d) { key = DRAFT_KEY + 'guest'; d = readDraft(key); }
+    if (!d) return;
+    draftId = d.id;
+    sprintEditor.load(d.html, d.stats);
+    setStage('after');
+    showAfterSprintButtons();
+    const note = document.getElementById('sprintSavedNote');
+    const n = sprintWords();
+    note.innerText = `Your last sprint (${n.toLocaleString()} word${n === 1 ? '' : 's'}) is still here. Add it to WRITE when you're ready.`;
+    note.classList.remove('hidden');
+    if (d.won) {
+        sprint.isCustom = !!d.won.custom; sprint.target = d.won.target; sprint.reached = true;
+        if (d.won.buddy) selectedBuddy = d.won.buddy;
+        endSprint(true);
+        keepDraft();                       // clears the win, so it's only given once
+    }
+}
+window.addEventListener('pagehide', keepDraft);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keepDraft(); });
+
+// 'setup' (choose a sprint), 'running' (the editor fills the screen) or
+// 'after' (the words, with ADD TO WRITE, above the sprint chooser)
+function setStage(stage) {
+    document.body.classList.toggle('wr-running', stage === 'running');
+    document.body.classList.toggle('wr-after', stage === 'after');
+    if (stage !== 'running') setFocus(false);
+    document.getElementById('challengeSetup').classList.toggle('hidden', stage === 'running');
+    document.getElementById('sprintControls').classList.toggle('hidden', stage !== 'running');
+    document.getElementById('textareaSection').classList.toggle('hidden', stage === 'setup');
+    if (stage !== 'running') window.scrollTo(0, 0);
+}
+function setFocus(on) {
+    document.body.classList.toggle('wr-focus', on);
+    const b = document.getElementById('runFocusBtn');
+    b.textContent = on ? '✕ EXIT FOCUS' : '⛶ FOCUS';
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+window.toggleSprintFocus = function() { setFocus(!document.body.classList.contains('wr-focus')); sprintEditor.focus(); };
 
 window.addEventListener('beforeunload', function(e) {
     if (sprint.active || hasUnsavedSprint()) { e.preventDefault(); e.returnValue = ''; }
@@ -151,10 +257,14 @@ window.startSprint = function() {
     sprint.active = true;
     sprintSaved = false;
 
-    const box = sprintTextEl();
-    box.value = '';
-    box.readOnly = false;
-    resetSprintStats();
+    dropDraft();
+    draftId = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    sprintEditor.setReadOnly(false);
+    sprintEditor.load('');
+    document.getElementById('sprintKept').textContent = '';
+    const chasing = !sprint.isCustom && selectedBuddy;
+    document.getElementById('runBuddy').classList.toggle('hidden', !chasing);
+    if (chasing) document.getElementById('runBuddy').src = document.getElementById('wrBuddySprite').src = `buddies/${selectedBuddy}`;
     document.getElementById('sprintTargetDisplay').innerText = sprint.target.toLocaleString();
     document.getElementById('sprintWordCount').innerText = '0';
     document.getElementById('sprintBar').style.width = '0%';
@@ -164,18 +274,16 @@ window.startSprint = function() {
 
     updateBuddyProgress(0);
 
-    document.getElementById('challengeSetup').classList.add('hidden');
-    document.getElementById('sprintControls').classList.remove('hidden');
-    document.getElementById('textareaSection').classList.remove('hidden');
+    setStage('running');
     const stopBtn = document.getElementById('abandonBtn');
-    stopBtn.innerText = 'ABANDON SPRINT';
+    stopBtn.innerText = 'ABANDON';
     stopBtn.className = 'btn-secondary';
     stopBtn.classList.remove('hidden');
     document.getElementById('copyBtn').classList.add('hidden');
     document.getElementById('addBtn').classList.add('hidden');
 
     sprint.intervalId = setInterval(tick, 1000);
-    box.focus();
+    sprintEditor.focus();
 };
 
 function tick() {
@@ -191,8 +299,10 @@ function tick() {
     }
 }
 
-window.onSprintInput = function() {
-    if (!sprint.active) return;
+function onSprintInput() {
+    document.getElementById('sprintText').classList.toggle('is-empty', sprintEditor.isEmpty());
+    keepDraftSoon();
+    if (!sprint.active) { if (!sprintSaved) showAfterSprintButtons(); return; }
     const words = sprintWords();
     document.getElementById('sprintWordCount').innerText = words;
     document.getElementById('sprintBar').style.width = Math.min(100, (words / sprint.target) * 100) + '%';
@@ -203,27 +313,35 @@ window.onSprintInput = function() {
     // the rescue is safe even if they later cut words.
     if (sprint.target > 0 && words >= sprint.target && !sprint.reached) {
         sprint.reached = true;
-        document.getElementById('sprintReachedNote').classList.remove('hidden');
+        const chasing = !sprint.isCustom && selectedBuddy;
+        const note = document.getElementById('sprintReachedNote');
+        note.innerText = (chasing ? 'BUDDY RESCUED. ' : 'TARGET HIT. ') + "KEEP GOING, OR FINISH WHEN YOU'RE READY.";
+        note.classList.remove('hidden');
         const stopBtn = document.getElementById('abandonBtn');
-        stopBtn.innerText = 'FINISH SPRINT';
+        stopBtn.innerText = 'FINISH';
         stopBtn.className = 'btn-primary';
+        if (chasing) {
+            const b = document.getElementById('runBuddy');
+            b.classList.remove('buddy-hop'); void b.offsetWidth; b.classList.add('buddy-hop');
+        }
+        keepDraft();
         if (window.SFX && SFX.addWords) SFX.addWords();
     }
-};
+}
 
 function endSprint(won) {
     const words = sprintWords();
 
-    document.getElementById('sprintControls').classList.add('hidden');
-    document.getElementById('challengeSetup').classList.remove('hidden');
+    setStage('after');
     showAfterSprintButtons();
+    let rescuedNow = null;
 
     if (won) {
         wrState.sprintsWon++;
 
         let rescuedBuddy = null;
         if (!sprint.isCustom && selectedBuddy) {
-            rescuedBuddy = selectedBuddy;
+            rescuedBuddy = rescuedNow = selectedBuddy;
             if (!wrState.rescued.includes(rescuedBuddy)) {
                 wrState.rescued.push(rescuedBuddy);
             }
@@ -231,6 +349,7 @@ function endSprint(won) {
             const dpState = JSON.parse(localStorage.getItem('draftPunkData') || '{}');
             const _projId = dpState.activeProjectId;
             const _proj   = _projId && dpState.projects && dpState.projects[_projId];
+            if (_proj && !Array.isArray(_proj.inventory)) _proj.inventory = [];
             if (_proj && !_proj.inventory.includes(rescuedBuddy)) {
                 _proj.inventory.push(rescuedBuddy);
                 localStorage.setItem('draftPunkData', JSON.stringify(dpState));
@@ -240,17 +359,23 @@ function endSprint(won) {
         wrSave();
         updateWRUI();
 
-        document.getElementById('wrWinTitle').innerText = sprint.isCustom ? 'SPRINT COMPLETE!' : 'BUDDY RESCUED!';
-        document.getElementById('wrRescuedSprite').src = rescuedBuddy ? `buddies/${rescuedBuddy}` : '';
-        document.getElementById('wrRescuedSprite').style.display = rescuedBuddy ? 'block' : 'none';
+        document.getElementById('wrWinTitle').innerText = 'SPRINT COMPLETE!';
         document.getElementById('wrWinMessage').innerText = sprint.isCustom
             ? `${words.toLocaleString()} words written!`
-            : rescuedBuddy
-                ? `${words.toLocaleString()} words written.`
-                : `${words.toLocaleString()} words written.\nAll buddies in this tier already rescued!`;
+            : `${words.toLocaleString()} words written.\nAll buddies in this tier already rescued!`;
         document.getElementById('wrAddToWriteBtn').style.display = words > 0 ? '' : 'none';
-        document.getElementById('wrWinOverlay').style.display = 'flex';
-        if (window.SFX) SFX.sprintWon();
+        if (rescuedBuddy) {
+            // Who was rescued, and where to find them (buddy-reveal.js)
+            DPBuddyReveal.show({
+                file: rescuedBuddy, head: 'BUDDY RESCUED!', now: true,
+                line: `${words.toLocaleString()} word${words === 1 ? '' : 's'} written.`,
+                owned: projectInventory().includes(rescuedBuddy),
+                action: words > 0 && !sprintSaved ? { label: '+ ADD TO WRITE', run: () => addSprintToWrite() } : null
+            });
+        } else {
+            document.getElementById('wrWinOverlay').style.display = 'flex';
+            if (window.SFX) SFX.sprintWon();
+        }
 
         const app = document.querySelector('.app');
         app.classList.remove('app-shake');
@@ -273,15 +398,28 @@ function endSprint(won) {
         updateWRUI();
     }
 
-    // Pick a fresh buddy preview for next sprint
+    // Someone new to chase next time. After a miss, the same buddy waits.
     if (!sprint.isCustom && selectedTierIdx !== null) {
-        selectedBuddy = getRandomBuddyForTier(WR_TIERS[selectedTierIdx]);
+        if (won) selectedBuddy = getRandomBuddyForTier(WR_TIERS[selectedTierIdx]);
         renderTierGrid();
+        renderTierShelf(WR_TIERS[selectedTierIdx]);
+        const t = WR_TIERS[selectedTierIdx], got = countRescuedInTier(t), all = t.buddyRange[1] - t.buddyRange[0] + 1;
+        document.getElementById('tierBuddyStatus').innerText = got === all
+            ? `ALL ${all} BUDDIES RESCUED FROM THIS TIER` : `${got} of ${all} buddies rescued`;
+    }
+    // The buddy just rescued stays at the top of the page, in full colour
+    if (rescuedNow) {
+        const img = document.getElementById('wrBuddySprite');
+        img.src = `buddies/${rescuedNow}`;
+        img.style.filter = 'none';
+        document.getElementById('wrCaptivityBar').style.width = '0%';
+        document.getElementById('wrMissionName').innerText = 'RESCUED: ' + DPBuddyReveal.info(rescuedNow).name.toUpperCase();
+        document.getElementById('wrRescuedLink').classList.remove('hidden');
     }
 }
 
 window.copySprintText = function() {
-    const text = sprintTextEl().value;
+    const text = sprintEditor.text();
     navigator.clipboard.writeText(text).then(() => {
         const btn = document.getElementById('copyBtn');
         const original = btn.innerText;
@@ -303,8 +441,7 @@ window.stopSprint = function() {
     if (!confirm('Stop this sprint?\n\nYour words stay here, and you can still add them to WRITE.')) return;
     clearInterval(sprint.intervalId);
     sprint.active = false;
-    document.getElementById('sprintControls').classList.add('hidden');
-    document.getElementById('challengeSetup').classList.remove('hidden');
+    setStage(sprintEditor.isEmpty() ? 'setup' : 'after');
     showAfterSprintButtons();
     updateWRUI();
 };
@@ -340,17 +477,11 @@ window.closeFailOverlay = function() { document.getElementById('wrFailOverlay').
 // SYNC AND SAVE.
 const SPRINT_INBOX_KEY = 'dpSprintInbox';
 
-function sprintHtml(text) {
-    return text.split('\n').map(line => {
-        const safe = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        return safe ? `<p>${safe}</p>` : '<p><br></p>';
-    }).join('');
-}
 function sprintTitle() {
     const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }).toUpperCase();
     return 'Sprint — ' + dateStr;
 }
-function sprintStatsFor(text) { return { ...sprintStats, words: countWords(text) }; }
+function sprintStatsFor() { return { ...sprintEditor.stats(), words: sprintWords() }; }
 function escHtml(t) { return String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
 // This project's chapters, for the chooser: this device's copy, or (signed
@@ -365,15 +496,13 @@ async function chaptersForChooser(projId) {
 }
 
 window.addSprintToWrite = async function() {
-    if (sprintSaved) return;
-    const text = sprintTextEl().value.trim();
-    if (!text) return;
+    if (sprintSaved || sprintEditor.isEmpty()) return;
     const dpData = JSON.parse(localStorage.getItem('draftPunkData') || '{}');
     const projId = dpData.activeProjectId;
     if (!projId) { alert('Open a project first, then add your sprint to WRITE.'); return; }
 
     const chapters = await chaptersForChooser(projId);
-    if (!chapters.length) { addSprintAsNewChapter(projId, text); return; }
+    if (!chapters.length) { addSprintAsNewChapter(projId); return; }
 
     closeWinOverlay(); closeFailOverlay();
     const sel = document.getElementById('wrPlaceChapter');
@@ -391,19 +520,20 @@ window.onPlaceChange = function() {
 window.closePlaceOverlay = function() { document.getElementById('wrPlaceOverlay').style.display = 'none'; };
 
 window.confirmPlace = function() {
-    const text = sprintTextEl().value.trim();
     const projId = (JSON.parse(localStorage.getItem('draftPunkData') || '{}')).activeProjectId;
-    if (!text || !projId || sprintSaved) { closePlaceOverlay(); return; }
+    if (sprintEditor.isEmpty() || !projId || sprintSaved) { closePlaceOverlay(); return; }
     const toEnd = document.querySelector('input[name="wrPlace"][value="end"]').checked;
     closePlaceOverlay();
-    if (!toEnd) { addSprintAsNewChapter(projId, text); return; }
+    if (!toEnd) { addSprintAsNewChapter(projId); return; }
     const sel = document.getElementById('wrPlaceChapter');
-    queueSprintForChapterEnd(projId, sel.value, sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : '', text);
+    queueSprintForChapterEnd(projId, sel.value, sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : '');
 };
 
 function sprintAdded(msg) {
     sprintSaved = true;
-    sprintTextEl().readOnly = true;
+    sprintEditor.setReadOnly(true);
+    dropDraft();                           // the words are in WRITE (or queued for it) now
+    document.getElementById('sprintKept').textContent = '';
     document.getElementById('wrWinMessage').innerText = msg;
     document.getElementById('wrFailMessage').innerText = msg;
     document.getElementById('wrAddToWriteBtn').style.display = 'none';
@@ -417,12 +547,12 @@ function sprintAdded(msg) {
 // New chapter at the end of the project. If this device's open copy is a
 // different project's, chapter-store.js sets that aside first: nothing is
 // written over.
-function addSprintAsNewChapter(projId, text) {
+function addSprintAsNewChapter(projId) {
     const ch = {
         id:        'ch_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         title:     sprintTitle(),
-        wordCount: countWords(text),
-        content:   sprintHtml(text),
+        wordCount: sprintWords(),
+        content:   sprintEditor.html(),
         updatedAt: Date.now()
     };
     const here = window.DPChapterStore.readFor(projId);
@@ -436,7 +566,7 @@ function addSprintAsNewChapter(projId, text) {
         return;
     }
     if (window.DPEvidence) {
-        try { window.DPEvidence.recordSprint(ch.id, projId, '', sprintStatsFor(text), true); }
+        try { window.DPEvidence.recordSprint(ch.id, projId, '', sprintStatsFor(), true); }
         catch (e) { console.warn('Writing Record:', e); }
     }
     // Push to cloud immediately — writingData is not in DATA_KEYS so the normal
@@ -451,12 +581,12 @@ function addSprintAsNewChapter(projId, text) {
 // End of an existing chapter: WRITE does the adding (write.js,
 // applySprintAppends), where the chapter's newest text is in hand and its
 // earlier text goes into version history first. So queue it and go there.
-function queueSprintForChapterEnd(projId, chapterId, chapterTitle, text) {
+function queueSprintForChapterEnd(projId, chapterId, chapterTitle) {
     const entry = {
         id: 'sp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         mode: 'append', projectId: projId, chapterId,
-        html: sprintHtml(text), fallbackTitle: sprintTitle(),
-        stats: sprintStatsFor(text), addedAt: Date.now()
+        html: sprintEditor.html(), fallbackTitle: sprintTitle(),
+        stats: sprintStatsFor(), addedAt: Date.now()
     };
     try {
         let inbox = [];
@@ -468,7 +598,7 @@ function queueSprintForChapterEnd(projId, chapterId, chapterTitle, text) {
         alert("Draft Punk couldn't save this sprint on this device (storage is full). Your words are still in the box: use COPY TEXT to keep them safe.");
         return;
     }
-    sprintAdded(`${countWords(text).toLocaleString()} words going to the end of "${chapterTitle}".`);
+    sprintAdded(`${sprintWords().toLocaleString()} words going to the end of "${chapterTitle}".`);
     location.href = 'write.html';
 }
 
@@ -477,45 +607,63 @@ function updateWRUI() {
 
     if (!sprint.active) {
         document.getElementById('wrCaptivityBar').style.width = '100%';
-        if (!selectedTierIdx !== null) {
-            document.getElementById('wrBuddySprite').style.filter = 'grayscale(100%) brightness(0.4)';
-        }
+        document.getElementById('wrBuddySprite').style.filter = 'grayscale(100%) brightness(0.4)';
     }
 
     renderTierGrid();
 }
 
-window.onload = function() { updateWRUI(); };
+// ── The editor ───────────────────────────────────────────────────────────────
+// Text size is the same setting as WRITE's
+const WR_SIZES = { sm: ['0.82rem', '1.6'], md: ['1.05rem', '1.7'], lg: ['1.5rem', '1.8'] };
+window.setSprintFont = function(size) {
+    const s = WR_SIZES[size] ? size : 'md', el = document.getElementById('sprintText');
+    try { localStorage.setItem('writeFontSize', s); } catch (e) { /* not essential */ }
+    el.style.fontSize = WR_SIZES[s][0];
+    el.style.lineHeight = WR_SIZES[s][1];
+    document.querySelectorAll('#sprintToolbar [data-size]').forEach(b => b.classList.toggle('active', b.dataset.size === s));
+};
 
-// ── Writing Record: measure the sprint box as it's written ───────────────────
-// Characters typed, pasted and deleted, each paste (time and size, never
-// the text), and the minutes with writing in them. Line breaks aren't
-// counted, matching how chapters are measured in WRITE.
-let sprintStats = null, sprintLastLen = 0, sprintPendingPaste = null;
-function boxLen() { return sprintTextEl().value.replace(/\n/g, '').length; }
-function resetSprintStats() {
-    sprintStats = { typed: 0, pasted: 0, deleted: 0, pastes: [], minutes: [] };
-    sprintLastLen = 0;
-    sprintPendingPaste = null;
+// The space above an on-screen keyboard, so the editor never sits behind it
+function fitScreen() {
+    const vv = window.visualViewport;
+    document.documentElement.style.setProperty('--wr-h', Math.round(vv ? vv.height : window.innerHeight) + 'px');
 }
-resetSprintStats();
-document.addEventListener('paste', function(e) {
-    if (!e.target || e.target.id !== 'sprintText') return;
-    const t = (e.clipboardData || window.clipboardData).getData('text/plain') || '';
-    sprintPendingPaste = { c: t.replace(/\n/g, '').length, w: countWords(t) };
-}, true);
-document.addEventListener('input', function(e) {
-    if (!e.target || e.target.id !== 'sprintText' || e.target.readOnly) return;
-    const now = Date.now(), len = boxLen(), delta = len - sprintLastLen;
-    sprintLastLen = len;
-    const p = sprintPendingPaste; sprintPendingPaste = null;
-    const inserted = p ? p.c : Math.max(delta, 0);
-    const removed  = Math.max(0, inserted - delta);
-    if (inserted > 0) {
-        if (p) { sprintStats.pasted += inserted; sprintStats.pastes.push({ t: now, c: inserted, w: p.w }); }
-        else sprintStats.typed += inserted;
-    }
-    if (removed > 0) sprintStats.deleted += removed;
-    const m = Math.floor(now / 60000);
-    if (sprintStats.minutes[sprintStats.minutes.length - 1] !== m) sprintStats.minutes.push(m);
-}, true);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', fitScreen);
+window.addEventListener('resize', fitScreen);
+
+document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape' && document.body.classList.contains('wr-focus')) setFocus(false);
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); keepDraft(); }
+});
+
+function setUpEditor() {
+    const bar = document.getElementById('sprintToolbar'), el = document.getElementById('sprintText');
+    sprintEditor = DPSprintEditor.create(el, {
+        onChange: onSprintInput,
+        onHistory(canUndo, canRedo) {
+            bar.querySelector('[data-do="undo"]').disabled = !canUndo;
+            bar.querySelector('[data-do="redo"]').disabled = !canRedo;
+            el.classList.toggle('is-empty', !(el.textContent || '').trim());
+        }
+    });
+    // Pressing a tool keeps the caret where it is
+    bar.addEventListener('pointerdown', e => { if (e.target.closest('button')) e.preventDefault(); });
+    bar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+    bar.addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.dataset.size) setSprintFont(b.dataset.size);
+        else if (b.dataset.do === 'undo') sprintEditor.undo();
+        else if (b.dataset.do === 'redo') sprintEditor.redo();
+        else if (b.dataset.do) sprintEditor.format(b.dataset.do);
+    });
+    setSprintFont(localStorage.getItem('writeFontSize') || 'md');
+}
+
+window.addEventListener('load', function() {
+    fitScreen();
+    setUpEditor();
+    updateWRUI();
+    bringBackDraft();
+});
