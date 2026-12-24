@@ -348,6 +348,13 @@
             c.typed += typed;     day.typed += typed;
             c.pasted += pasted;   day.pasted += pasted;
             c.deleted += deleted; day.deleted += deleted;
+            // The writer's own words cut or copied and pasted within the sprint:
+            // counted once, where they were typed, as in a chapter
+            c.moved = n(c.moved) + n(s.moved);
+            (Array.isArray(s.moves) ? s.moves : []).forEach(m => {
+                c.moves.push({ t: n(m.t) || now, c: n(m.c), w: n(m.w), from: String(id) });
+            });
+            while (c.moves.length > MAX_PASTES) c.moves.shift();
             (Array.isArray(s.pastes) ? s.pastes : []).forEach(p => {
                 c.pastes.push({ t: n(p.t) || now, c: n(p.c), w: n(p.w), k: 'pasted', note: 'Word Runner sprint' });
             });

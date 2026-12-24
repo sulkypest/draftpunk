@@ -658,7 +658,12 @@ function syncChaptersToTracker(ids) {
     if (sev) streakToasts(sev).forEach(t => queueToast(null, t[0], t[1]));
     if (ev.session) queueToast(null, ev.session.label, `+${ev.session.bonus} BONUS XP`);
     if (ev.beat)    queueToast(window.DPBossSprite ? DPBossSprite.still(ev.beat.idx + 1) : null, 'BEAT DEFEATED', ev.beat.name.toUpperCase());
-    ev.buddies.forEach(f => queueToast(`buddies/${f}`, 'NEW BUDDY!', 'CHECK YOUR COLLECTION'));
+    // Each new buddy gets its own card. The words and the buddy are already
+    // saved by now. The comic pop-ups play first.
+    if (ev.buddies.length && window.DPBuddyReveal) {
+        const popUps = window.DPFx ? [ev.minion, ev.beat, ev.levelUp].filter(Boolean).length : 0;
+        setTimeout(() => ev.buddies.forEach(f => window.DPBuddyReveal.show({ file: f })), 600 + popUps * 1100);
+    }
     if (ev.minion)  queueToast(`stagemap/minion${ev.minion.idx + 1}.png`, 'FOE VANQUISHED', ev.minion.name.toUpperCase());
     if (ev.levelUp) queueToast(`shields/${Math.min(5, Math.ceil(ev.levelUp.level / 5))}.png`, `LEVEL ${ev.levelUp.level}!`, ev.levelUp.rank.toUpperCase());
     // Comic pop-ups for the big moments. The writer has just chosen to sync,
@@ -668,7 +673,6 @@ function syncChaptersToTracker(ids) {
         if (ev.minion) fx.comic(fx.minionWord(ev.minion.idx), { tone: 'green' });
         if (ev.beat)   fx.comic(ev.beat.idx >= BOSS_BEATS.length - 1 ? fx.WORDS.victory : fx.WORDS.boss, { tone: 'red' });
         if (ev.levelUp) fx.comic(fx.WORDS.levelUp, { tone: 'ink' });
-        if (ev.buddies.length) fx.comic(fx.WORDS.buddy, { tone: 'green' });
     }
     // Offer daily reminders (once; only where they can work)
     if (window.dpOfferNotifications) window.dpOfferNotifications();
